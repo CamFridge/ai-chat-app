@@ -32,7 +32,8 @@ public class Bridge {
 
     private final MainActivity activity;
     private final WebView webView;
-    private final ExecutorService io = Executors.newCachedThreadPool();
+    // N-19：有界线程池，避免大量并发请求把线程数打满
+    private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Map<String, Net.CancelToken> streams = new HashMap<>();
     // 流式增量合并：模型 API 每秒可能推几十上百个小片段，逐个 evaluateJavascript
     // 会挤占 WebView UI 线程，导致点击/滚动发卡。这里聚合约 55ms 再推给 JS。
@@ -64,6 +65,14 @@ public class Bridge {
     }
 
     private void dispatch(final String id, final String method, final JSONObject args) {
+        // P1-14（SEC-01）：只接受来自本地页面 https://app.local/ 的调用，防止被注入/外链页面调用桥。
+        // 注意：这里运行在 JavaBridge 线程，不能调用 WebView.getUrl()（Android 9 / WebView 70 会抛
+        // "A WebView method was called on thread 'JavaBridge'"），改用 MainActivity 缓存的页面 URL。
+        String pageUrl = activity == null ? null : activity.currentPageUrl();
+        if (pageUrl == null || !pageUrl.startsWith("https://" + MainActivity.HOST + "/")) {
+            deliverError(id, "forbidden", "非法调用来源");
+            return;
+        }
         switch (method) {
             case "app.info":
                 deliver(id, true, appInfo());
@@ -74,9 +83,10 @@ public class Bridge {
 
             /* ---- 主动消息本地通知（v1.2.0） ---- */
             case "notify.schedule": {
-                NotificationHelper.schedule(activity, args.optLong("delayMs", 60L * 60L * 1000L),
+                boolean ok = NotificationHelper.schedule(activity, args.optLong("delayMs", 60L * 60L * 1000L),
                         args.optString("title", "AI 聊天"), args.optString("body", ""));
-                deliverOk(id);
+                if (ok) deliverOk(id);
+                else deliverError(id, "notify", "系统拒绝了后台提醒排期（可能未授权通知或被系统限制）");
                 return;
             }
             case "notify.cancel":
@@ -96,20 +106,20 @@ public class Bridge {
                 return;
             }
             case "notify.requestPermission":
-                activity.requestNotificationPermission();
-                deliverOk(id);
+                activity.requestNotificationPermission(id);
                 return;
 
             /* ---- 安全存储 ---- */
             case "secure.set":
                 deliver(id, true, SecureStore.set(activity, args.optString("key", ""), args.optString("value", "")));
                 return;
-            case "secure.get": {
+            case "secure.has": {
+                // P1-14（SEC-01）：只回「是否已配置 Key」，明文 Key 不进入 JS
                 JSONObject o = new JSONObject();
                 try {
-                    o.put("value", SecureStore.get(activity, args.optString("key", "")));
+                    o.put("ok", SecureStore.has(activity, args.optString("key", "")));
                 } catch (Exception e) {
-                    try { o.put("value", ""); } catch (Exception ignore) { }
+                    try { o.put("ok", false); } catch (Exception ignore) { }
                 }
                 deliver(id, true, o);
                 return;
@@ -174,6 +184,7 @@ public class Bridge {
             /* ---- 网络 ---- */
             case "net.test":
             case "net.models":
+                if (!injectKey(id, args)) return;
                 io.execute(new Runnable() {
                     @Override
                     public void run() {
@@ -182,6 +193,7 @@ public class Bridge {
                 });
                 return;
             case "net.chat":
+                if (!injectKey(id, args)) return;
                 io.execute(new Runnable() {
                     @Override
                     public void run() {
@@ -190,6 +202,7 @@ public class Bridge {
                 });
                 return;
             case "net.stream":
+                if (!injectKey(id, args)) return;
                 startStream(id, args);
                 return;
             case "net.abort": {
@@ -205,6 +218,24 @@ public class Bridge {
             default:
                 deliverOk(id);
         }
+    }
+
+    /* ---------------- 网络：Key 只在原生侧读取（P1-14 SEC-01） ---------------- */
+    private boolean injectKey(final String id, final JSONObject args) {
+        String providerId = args.optString("providerId", "");
+        if (providerId.length() == 0) {
+            deliverError(id, "nokey", "缺少 providerId：API Key 只能由本机安全存储按接口编号提供");
+            return false;
+        }
+        String key = SecureStore.get(activity, "key:" + providerId);
+        try {
+            args.put("apiKey", key == null ? "" : key);
+        } catch (Exception ignore) { }
+        if ((key == null || key.length() == 0) && !args.optBoolean("allowNoKey", false)) {
+            deliverError(id, "nokey", "缺少 API Key");
+            return false;
+        }
+        return true;
     }
 
     /* ---------------- 流式 ---------------- */
@@ -376,6 +407,16 @@ public class Bridge {
                 } catch (Exception ignore) { }
             }
         });
+    }
+
+    /** N-16：通知权限申请结果回传（有则 ok=true + permission 文案）。 */
+    void notifyPermissionResult(final String id) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("permission", NotificationHelper.permission(activity));
+        } catch (Exception ignore) { }
+        deliver(id, true, o);
     }
 
     void shutdown() {

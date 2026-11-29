@@ -1,9 +1,11 @@
 # 功能名单：我要求的 / 已实现的 / 还没实现的
 
-> 生成时间：2026-11-01（v1.4.0 更新于同日）｜对应版本：**1.4.3（versionCode 16）**
+> 生成时间：2026-11-01（α测试 10.01.1114 更新于 2026-11-14）｜对应版本：**10.01.1114（versionCode 1001114）**
+> 版本号规则（α 测试起）：`1`=α 测试、`0`=第 0 个大版本、`01`=第 1 个小版本、`1114`=发布日期 → `versionName=10.01.1114`、`versionCode=1001114`；上一版本 v1.5.0（versionCode 17）为本地构建，已被本版取代。
 > 依据：需求文档 `prompt-01-需求提示词.md`（404 行，P0 15 条 + P1 9 条 + 验收 27 条）+ 本会话之前历次追加的 15 组需求。
 > 结论以**源码与静态检索**为准（4 份逐条审计报告见 `docs/audit/`），不以旧交付文档的 ✅ 为准。
-> 本轮**未启动模拟器/无头浏览器/E2E**（按用户要求不再增加机器负载），因此「已实现」= 代码具备且与需求行为一致，不代表本机重新跑过测试。
+> 2026-11-14 审查修复版说明见 `docs/review-2026-11-14/`（106 条）与 `docs/DELIVERY.md` §1.17；下表「已实现/部分/未实现」仍按审查前状态记录，未逐行重排。
+> v1.5.0 修复轮**已跑**无头 Chrome 7 套 E2E 与 JS/Java 语法编译校验（见 §1 交付物下方验证记录）；§0 与下文表格仍按审查前状态记录，未逐行重排。
 >
 > **v1.4.0 更新**：按用户指令（「把 1，2，3，4，6，7 做了」）补齐了下面 6 项——①世界书 Lorebook（P1-15）、②群聊、③TavernAI/SillyTavern V2 角色卡导入导出（P1-16）、④多 persona 管理与切换（P1-17）、⑥从某条消息分支（P1-14 分支半条）、⑦预设 `mode='text'` 生效（P0-12 残项）。第 5 项「FAQ 可编辑 + 换个说法再问」（P1-21）本轮**未做**。表中这 6 行的状态已同步更新；其余行仍是 1.3.5 的审计结论。
 
@@ -19,22 +21,29 @@
 核心链路（强制引导 → 配 API → 建角色 → 聊天 → 悬浮引导）**能完整走通**；缺口集中在：
 ① **引导可绕过**（P0 级门禁漏洞）、② **整库备份导入必失败**（自产备份恢复不了）、③ 引导向导期间悬浮球被隐藏（与 2.7 冲突）、④ P1 的 ChatterUI 概念层（世界书/群聊/角色卡 V2/多 persona/FAQ 编辑）基本没做。
 
+> **v1.5.0 修复轮后**：②（备份往返/导入原子化）、附件未进模型请求（多模态）、群聊 8 人上限、Key 留在原生侧与 HTTPS-only 等已在批次 1~5 修复；①③ 与 ④ 中未完成项见 `docs/DELIVERY.md` §1.17 与批次交付报告。
+
 ## 1. 交付物
 
 | 项 | 值 |
 |---|---|
-| APK | [`build/AI-Chat-1.4.3.apk`](build/AI-Chat-1.4.3.apk) |
-| 大小 | 418,344 bytes（0.39 MB） |
-| SHA-256 | `00BA86418E130B52F06093F6389EC93619CEA93C32B9F1236B8161A8E1118932` |
-| 包名 / 版本 | `com.aichat.client` / 1.4.3（versionCode 16） |
-| 签名 | APK Signature Scheme **v2 + v3**；证书 `CN=AI Chat`，SHA-256 `F4AAA0A8AC71DCA67AD95F290F106A44C12D694F8477305FB213828AB92D2590`（与历史所有版本同一密钥库，可直接覆盖升级） |
+| APK | [`build/AI-Chat-10.01.1114.apk`](build/AI-Chat-10.01.1114.apk) |
+| 发布 | [GitHub Releases v10.01.1114](https://github.com/CamFridge/ai-chat-app/releases/tag/v10.01.1114)（2026-11-14，prerelease，资产 `AI-Chat-10.01.1114.apk`，上传后 digest 与本地 SHA-256 一致） |
+| 大小 | 447,089 bytes（0.43 MB） |
+| SHA-256 | `B8A8D4174AEFB8F5DB3F283C3C1C61597D62F9B98BF2563AD9D5F2BE12EDE49C` |
+| 包名 / 版本 | `com.aichat.client` / 10.01.1114（versionCode 1001114） |
+| 签名 | APK Signature Scheme **v1 + v2 + v3** 三种方案均已写入（`META-INF/AICHAT.SF/.RSA` 存在）；`apksigner verify --min-sdk-version 21` 复验三者全为 true（默认 verify 因 minSdk 26 只做 v2/v3 校验，v1 显示 false 属未校验）；证书 `CN=AI Chat`，SHA-256 `F4AAA0A8AC71DCA67AD95F290F106A44C12D694F8477305FB213828AB92D2590`（与历史所有版本同一密钥库，可直接覆盖升级） |
 | 系统 | Android 8.0+（minSdk 26 / targetSdk 34） |
-| 权限 | INTERNET / ACCESS_NETWORK_STATE / VIBRATE / POST_NOTIFICATIONS（**无** SYSTEM_ALERT_WINDOW） |
+| 权限 | INTERNET / VIBRATE / POST_NOTIFICATIONS（**无** ACCESS_NETWORK_STATE、**无** SYSTEM_ALERT_WINDOW） |
 
 ```powershell
-adb install -r ai-chat-app\build\AI-Chat-1.4.3.apk
-# 重新构建（不删截图）：pwsh -File ai-chat-app\scripts\build.ps1
+adb install -r ai-chat-app\build\AI-Chat-10.01.1114.apk
+# 重新构建：pwsh -File ai-chat-app\scripts\build.ps1（需 $env:AICHAT_KS_PASS）
 ```
+
+> **α测试 10.01.1114 验证**：2026-11-14 UI 修正版（气泡改回按内容收缩、弹层选项按钮铺满整格，见 `docs/DELIVERY.md` §1.18），已发布 GitHub Release `v10.01.1114`（prerelease）；54 个前端 JS `node --check` 0 失败；`scripts/e2e-layout.js` 14/14、`scripts/e2e-chat.js` 全部通过；无头 Chrome 390×844/320×700 实测短气泡 54px、长气泡 326/256px 上限，`.sheet-item` 全部 `w=390` 左对齐；APK 内 `assets/www` 54 个文件与源码 SHA-256 一致（相对 v1.5.0 仅 2 个 CSS 变化）；`aapt2 dump badging` = versionCode 1001114 / 10.01.1114；`zipalign -c 4` 通过；`apksigner` v1+v2+v3（`--min-sdk-version 21` 复验三者全 true）、证书不变；真机/模拟器安装验证未完成（本机模拟器无法启动）。
+
+> **v1.5.0 验证**：2026-11-14 审查修复版；44 个前端 JS `node --check`、6 个 Java `javac` 通过；7 套 E2E 全绿（e2e-v140 98/98、e2e-saves 14/14、e2e-chat 36/36、e2e-import 备份往返 26 项、onboarding/proactive/media 全过）；APK v1+v2+v3 签名与 zipalign 校验通过；真机/模拟器安装验证未完成（本机模拟器无法启动）。
 
 > **v1.4.3 验证**：真机（OPPO PCHM10 / Android 9 / Chrome 70 WebView）上报的「聊天框重叠、页面错位」已定位到老内核把 flex 列子项压缩（消息行高被压扁、内容溢出到相邻消息）。修复后无头 Chrome 探针新增「模拟老内核压缩」场景：未修复时行高由 67/207/192 被压成 19/60/55（与用户截图一致），修复后同样条件下保持 67/207/192；flex-shrink=0、gap 兜底实测间距 12px。
 >

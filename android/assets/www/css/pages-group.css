@@ -397,3 +397,14 @@
   color: var(--text-3);
   line-height: 1.45;
 }
+
+/* v1.4.4 P1-13（V14-03）：群成员达上限后，未选中的角色置灰（仍可点击，点击给出提示） */
+.group-member-item.disabled,
+.group-picker-item.disabled {
+  opacity: .45;
+}
+
+.group-member-item.disabled:active,
+.group-picker-item.disabled:active {
+  background: var(--card);
+}

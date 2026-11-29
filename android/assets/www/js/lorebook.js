@@ -172,13 +172,17 @@
   // 记录补默认值，页面侧拿到的 book 字段永远齐全
   function normalizeBook(raw) {
     var rec = raw || {};
+    var tb = num(rec.tokenBudget, DEFAULT_BUDGET);
+    if (!isFinite(tb) || tb < 0) tb = DEFAULT_BUDGET;
+    // V14-04：0 是有效语义（不限制），不能被回退成默认预算 400
+    tb = tb === 0 ? 0 : Math.floor(tb);
     return {
       id: str(rec.id),
       name: trim(rec.name) || '未命名世界书',
       characterId: str(rec.characterId),
       worldviewId: str(rec.worldviewId),
       enabled: rec.enabled !== false,
-      tokenBudget: num(rec.tokenBudget, DEFAULT_BUDGET) > 0 ? Math.floor(num(rec.tokenBudget, DEFAULT_BUDGET)) : DEFAULT_BUDGET,
+      tokenBudget: tb,
       createdAt: num(rec.createdAt, 0),
       updatedAt: num(rec.updatedAt, 0)
     };
@@ -196,7 +200,9 @@
     out.name = trim(rec.name);
     out.keys = toKeyList(rec.keys);
     out.secondaryKeys = toKeyList(rec.secondaryKeys);
-    out.content = clampText(trim(rec.content), MAX_CONTENT);
+    // V14-15：读取时不再截断正文（只做 trim），避免长条目被静默裁剪；
+    // 长度上限改在保存时校验（见 saveEntries）。
+    out.content = trim(rec.content);
     out.priority = num(rec.priority, 100);
     out.enabled = rec.enabled !== false;
     out.caseSensitive = rec.caseSensitive === true;
@@ -369,14 +375,21 @@
   /* ---------------- 注入构建 ---------------- */
 
   function resolveBudget(opts, books) {
+    var hasExplicit = !!(opts && Object.prototype.hasOwnProperty.call(opts, 'tokenBudget') &&
+      opts.tokenBudget !== null && opts.tokenBudget !== undefined);
     var explicit = num(opts && opts.tokenBudget, 0);
+    if (hasExplicit && explicit === 0) return 0; // V14-04：显式 0 = 不限制
     if (explicit > 0) return Math.floor(explicit);
     var min = 0;
+    var sawZero = false;
     for (var i = 0; i < books.length; i++) {
       var tb = num(books[i] && books[i].tokenBudget, 0);
+      if (tb === 0) sawZero = true;
       if (tb > 0 && (min === 0 || tb < min)) min = Math.floor(tb);
     }
-    return min || DEFAULT_BUDGET;
+    if (min) return min;
+    if (sawZero) return 0; // 世界书明确设为 0：不限制
+    return DEFAULT_BUDGET;
   }
 
   // 收集本次要参与注入的世界书：显式 lorebookIds 优先，否则取角色的全部世界书
@@ -441,6 +454,10 @@
     for (i = 0; i < (entries || []).length; i++) {
       if (!entries[i]) continue;
       var rec = normalizeEntry(entries[i], lorebookId);
+      // V14-15：只在保存时校验正文长度（读取不再截断）
+      if (trim(rec.content).length > MAX_CONTENT) {
+        return Promise.reject(new Error('单条正文最多 ' + MAX_CONTENT + ' 字，请精简后再保存'));
+      }
       rec.updatedAt = nowMs();
       if (!rec.createdAt) rec.createdAt = rec.updatedAt;
       list.push(rec);

@@ -1202,7 +1202,7 @@
                 if (t && t.length > 3000) t = t.slice(-3000);
                 try {
                   App.Util.copyText(t);
-                  toast('日志已复制');
+                  toast('日志已复制（已脱敏，不含 API Key）');
                 } catch (e) {
                   toast('复制失败，请长按日志手动复制', 'error');
                 }
@@ -1557,40 +1557,131 @@
         });
       }
 
+      // 备份格式常量与上限统一取自 db.js（P0-1/P1-2/P1-4），缺省时退回兼容值。
+      function backupTables() {
+        if (DB && Array.isArray(DB.BACKUP_TABLES) && DB.BACKUP_TABLES.length) {
+          return DB.BACKUP_TABLES.slice();
+        }
+        return [
+          'providers',
+          'worldviews',
+          'characters',
+          'personas',
+          'presets',
+          'sessions',
+          'messages',
+          'helpSessions',
+          'helpMessages',
+          'characterImages',
+          'saves',
+          'lorebooks',
+          'loreEntries',
+          'groups'
+        ];
+      }
+      function backupVersion() {
+        return DB && typeof DB.BACKUP_VERSION === 'number' ? DB.BACKUP_VERSION : 2;
+      }
+      function backupMaxBytes() {
+        return (DB && Number(DB.BACKUP_MAX_BYTES)) || 32 * 1024 * 1024;
+      }
+      function backupWarnBytes() {
+        return (DB && Number(DB.BACKUP_WARN_BYTES)) || 16 * 1024 * 1024;
+      }
+      function byteSizeOfText(text) {
+        try {
+          return new Blob([text]).size;
+        } catch (e) {
+          return String(text || '').length;
+        }
+      }
+      function mbText(bytes) {
+        return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+      }
+      function isCancelError(e) {
+        if (!e) return false;
+        return String(e.code || '') === 'cancel' || /已取消|cancel/i.test(String(e.message || e));
+      }
+
+      // 导入前全量校验并暂存，全部通过后才动数据库（P1-1）。
+      function prepareBackupData(data, settingsRaw) {
+        var tables = backupTables();
+        var out = {};
+        var counts = {};
+        var total = 0;
+        for (var i = 0; i < tables.length; i++) {
+          var name = tables[i];
+          var rows = data ? data[name] : null;
+          if (rows === undefined || rows === null) {
+            out[name] = [];
+            counts[name] = 0;
+            continue;
+          }
+          if (!Array.isArray(rows)) throw new Error('备份中的「' + name + '」格式不正确');
+          var clean = [];
+          for (var r = 0; r < rows.length; r++) {
+            var row = rows[r];
+            if (!row || typeof row !== 'object' || Array.isArray(row)) {
+              throw new Error('备份中的「' + name + '」包含无效记录');
+            }
+            clean.push(name === 'providers' ? sanitizeProviders([row])[0] : row);
+          }
+          out[name] = clean;
+          counts[name] = clean.length;
+          total += clean.length;
+        }
+        if (total === 0) throw new Error('备份中没有可导入的数据');
+        if (
+          settingsRaw !== undefined &&
+          settingsRaw !== null &&
+          typeof settingsRaw !== 'object'
+        ) {
+          throw new Error('备份中的设置格式不正确');
+        }
+        return { tables: out, settings: settingsRaw, counts: counts, total: total };
+      }
+
       async function exportBackup() {
         if (state.exporting || state.importing) return;
         state.exporting = true;
         if (!destroyed) render();
         try {
-          // 优先复用 db.js 的导出格式：{ app:'aichat', version:1, exportedAt, tables, settings }
+          var version = backupVersion();
+          var tables = backupTables();
+
+          // 导出前明示：明文、含全部聊天、不含 Key；保存位置由用户选择（P1-3）
+          var ok = await safeConfirm({
+            title: '导出备份',
+            message:
+              '备份是明文 JSON 文件，包含全部聊天记录、角色、世界书与设置（不含 API Key）。导出后由你选择保存位置，请只保存在自己信任的位置。',
+            okText: '选择位置并导出',
+            cancelText: '取消'
+          });
+          if (!ok) return;
+
+          // 优先复用 db.js 的导出格式：{ app:'aichat', version:2, exportedAt, tables, settings }
           var payload = null;
           if (DB && typeof DB.exportAll === 'function') {
             payload = await DB.exportAll();
           }
           if (!payload || typeof payload !== 'object') {
-            payload = { app: 'aichat', version: 1, exportedAt: Util.now(), tables: {}, settings: {} };
-            var tables = [
-              'providers',
-              'characters',
-              'worldviews',
-              'presets',
-              'sessions',
-              'messages',
-              'personas',
-              'helpSessions',
-              'helpMessages'
-            ];
+            payload = { app: 'aichat', version: version, exportedAt: Util.now(), tables: {}, settings: {} };
             for (var i = 0; i < tables.length; i++) {
               payload.tables[tables[i]] = await DB.all(tables[i]);
             }
             payload.settings = settingsMapOf(await DB.settings.all());
           }
           if (!payload.tables || typeof payload.tables !== 'object') payload.tables = {};
+          for (var t = 0; t < tables.length; t++) {
+            if (!Array.isArray(payload.tables[tables[t]])) {
+              payload.tables[tables[t]] = await DB.all(tables[t]);
+            }
+          }
           if (!payload.settings || typeof payload.settings !== 'object') {
             payload.settings = settingsMapOf(await DB.settings.all());
           }
-          if (!payload.app) payload.app = 'aichat';
-          if (!payload.version) payload.version = 1;
+          payload.app = 'aichat';
+          payload.version = version;
           if (!payload.exportedAt) payload.exportedAt = Util.now();
           // 双重保险：即使 DB 里存过 apiKey 字段也不会进入备份
           payload.tables.providers = sanitizeProviders(
@@ -1598,18 +1689,45 @@
           );
 
           var text = JSON.stringify(payload);
+          var bytes = byteSizeOfText(text);
+          var maxBytes = backupMaxBytes();
+          if (bytes > maxBytes) {
+            toast(
+              '备份体积约 ' +
+                mbText(bytes) +
+                '，超过 ' +
+                mbText(maxBytes) +
+                ' 上限，请删除部分含图片的消息后再导出'
+            );
+            return;
+          }
+          if (bytes > backupWarnBytes()) {
+            var big = await safeConfirm({
+              title: '备份较大',
+              message:
+                '备份体积约 ' +
+                mbText(bytes) +
+                '，导出和以后导入可能都比较慢，建议保持电量充足。是否继续？',
+              okText: '继续导出',
+              cancelText: '取消'
+            });
+            if (!big) return;
+          }
+
           var name = 'ai-chat-backup-' + timestampName() + '.json';
-          var res = await App.Bridge.call('file.export', {
-            name: name,
-            mime: 'application/json',
-            data: text
-          });
+          // 由系统文件选择器写入用户选定的位置，超时放宽到 5 分钟（P1-3/P1-4）
+          var res = await App.Bridge.call(
+            'file.export',
+            { name: name, mime: 'application/json', data: text },
+            { timeoutMs: 300000 }
+          );
           if (res && res.ok === false) {
             toast('导出失败：' + (res.message || '未知原因'));
           } else {
-            toast('备份已导出（不含 API Key）');
+            toast('备份已导出（不含 API Key），位置由你选择');
           }
         } catch (e) {
+          if (isCancelError(e)) return;
           toast('导出失败：' + errText(e));
         } finally {
           state.exporting = false;
@@ -1623,7 +1741,7 @@
         state.importing = true;
         if (!destroyed) render();
         try {
-          var file = await App.Bridge.call('file.import', {});
+          var file = await App.Bridge.call('file.import', {}, { timeoutMs: 180000 });
           if (!file || !file.data) {
             toast('没有读取到备份文件');
             return;
@@ -1641,65 +1759,59 @@
             toast('文件不是有效的 JSON');
             return;
           }
-          // 兼容 db.js 导出格式（tables）与旧版自建格式（data）
           var appName = payload.app || '';
           if (appName !== 'ai-chat-app' && appName !== 'aichat') {
             toast('这不是本 App 导出的备份文件');
             return;
           }
-          if (Number(payload.version) !== 1) {
+          // v1 = 旧版自建格式（tables 或 data），v2 = db.js 统一导出格式（P0-1）
+          var version = Number(payload.version);
+          if (version !== 1 && version !== 2) {
             toast('备份版本不受支持（v' + String(payload.version || '?') + '）');
             return;
           }
-          var data = payload.tables || payload.data;
+          var data = version === 1 ? payload.tables || payload.data : payload.tables;
           if (!data || typeof data !== 'object') {
             toast('备份内容结构不正确');
             return;
           }
 
+          // 先全量校验 + 暂存，全部通过后才动数据库（P1-1）
+          var prepared = prepareBackupData(data, payload.settings);
+          var detail = '共 ' + prepared.total + ' 条记录';
+          if (prepared.counts.sessions || prepared.counts.messages) {
+            detail +=
+              '（会话 ' +
+              (prepared.counts.sessions || 0) +
+              '、消息 ' +
+              (prepared.counts.messages || 0) +
+              '）';
+          }
           var ok = await safeConfirm({
             title: '导入备份',
             message:
-              '导入会先清空当前全部数据，再用备份内容覆盖，操作不可撤销。注意：备份不含 API Key，导入后需要到「API 管理」重新填写 Key。',
+              '将用备份内容（' +
+              detail +
+              '）替换本机全部数据，操作不可撤销。备份不含 API Key，导入后需要到「API 管理」重新填写 Key。',
             okText: '继续导入',
             cancelText: '取消'
           });
           if (!ok) return;
 
-          // 清空旧数据前先删除旧 Key，避免遗留
           var oldProviders = await DB.all('providers');
+
+          // 单事务原子替换：任意一步失败都会回滚，旧数据与旧 Key 保持不变（P0-1/P1-1/P1-2）
+          var counts = await DB.replaceAllAtomic(prepared.tables, prepared.settings);
+
+          // 数据已成功替换，再清理旧 Key（旧行为保留）
           for (var i = 0; i < oldProviders.length; i++) {
-            if (oldProviders[i] && oldProviders[i].id) await deleteKeyOf(oldProviders[i].id);
-          }
-
-          var tables = [
-            'providers',
-            'characters',
-            'worldviews',
-            'presets',
-            'sessions',
-            'messages',
-            'personas',
-            'helpSessions',
-            'helpMessages'
-          ];
-          for (var t = 0; t < tables.length; t++) {
-            await DB.clear(tables[t]);
-          }
-          for (var t2 = 0; t2 < tables.length; t2++) {
-            var rows = Array.isArray(data[tables[t2]]) ? data[tables[t2]] : [];
-            for (var r = 0; r < rows.length; r++) {
-              var row = rows[r];
-              // 允许缺省 id（DB.put 会自动生成），但只接受对象行
-              if (row && typeof row === 'object') await DB.put(tables[t2], row);
+            if (oldProviders[i] && oldProviders[i].id) {
+              try {
+                await deleteKeyOf(oldProviders[i].id);
+              } catch (e) {
+                /* 忽略单个 Key 清理失败 */
+              }
             }
-          }
-
-          // 设置项重写
-          await DB.clear('settings');
-          var entries = settingsEntriesOf(payload.settings);
-          for (var s = 0; s < entries.length; s++) {
-            await DB.settings.set(entries[s].key, entries[s].value);
           }
 
           // 主题立即生效
@@ -1711,7 +1823,7 @@
           }
           refreshBubble();
 
-          toast('导入完成');
+          toast('导入完成（' + (counts.messages || 0) + ' 条消息）');
           var completed = await DB.settings.get('onboarding_completed', false);
           if (completed) {
             goChatList();
@@ -1719,7 +1831,8 @@
             goOnboarding();
           }
         } catch (e) {
-          toast('导入失败：' + errText(e));
+          if (isCancelError(e)) return;
+          toast('导入失败：' + errText(e) + '（原有数据未改动）');
         } finally {
           state.importing = false;
           if (!destroyed) render();
@@ -1731,7 +1844,7 @@
         var ok = await safeConfirm({
           title: '清空数据',
           message:
-            '将删除本机的全部聊天记录、角色、世界观、预设、API 配置与设置，并清除所有 API Key。此操作不可恢复。',
+            '将删除本机的全部聊天记录、角色、世界观、预设、API 配置与设置，清除所有 API Key，并清空运行日志与本地缓存。此操作不可恢复。',
           okText: '继续',
           cancelText: '取消'
         });
@@ -1757,6 +1870,12 @@
             if (providers[i] && providers[i].id) await deleteKeyOf(providers[i].id);
           }
           await DB.clearAll();
+          // SEC-15：清空数据时一并清理运行日志、本地缓存与上次设备信息
+          try { if (App.Log && typeof App.Log.clear === 'function') App.Log.clear(); } catch (e) { /* 忽略 */ }
+          try {
+            var lsKeys = ['aichat.logs.v1', 'aichat.logs.lastInfo', 'aichat.theme'];
+            for (var li = 0; li < lsKeys.length; li++) window.localStorage.removeItem(lsKeys[li]);
+          } catch (e2) { /* 忽略 */ }
           try {
             if (UI && typeof UI.setTheme === 'function') await UI.setTheme('light');
           } catch (e) {

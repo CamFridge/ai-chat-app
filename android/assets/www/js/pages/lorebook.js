@@ -430,7 +430,8 @@
       }
 
       function editBudget() {
-        var cur = state.book && state.book.tokenBudget ? String(state.book.tokenBudget) : '400';
+        // V14-04：0 是有效值（不限制），需要原样回显
+        var cur = (state.book && typeof state.book.tokenBudget === 'number') ? String(state.book.tokenBudget) : '400';
         UI.prompt({
           title: '世界书 token 预算',
           message: '每次注入世界书最多用多少 tokens（0 表示不限制）。条目按优先级累加，超预算就停。',

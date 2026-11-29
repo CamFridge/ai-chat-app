@@ -721,8 +721,12 @@ svg { display: block; }
   display: flex;
   align-items: center;
   gap: 12px;
+  /* v1.5.1：<button> 即使 display:flex 也按内容收缩（Chrome/WebView 表单元件特性），
+     显式 width:100% 才能让选项行铺满整格、整行可点。 */
+  width: 100%;
   min-height: 52px;
   padding: 10px 16px;
+  text-align: left;   /* button 默认 text-align:center，选项文字应靠左 */
   font-size: 16px;
   color: var(--text);
 }

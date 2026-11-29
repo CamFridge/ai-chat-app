@@ -58,7 +58,8 @@ const SEED = `(async () => {
 })()`;
 
 const MOCK_CHAT_ONCE = `(() => {
-  window.__PROACTIVE_REPLY__ = '*伸了个懒腰，把杯子往你那边推了推* 你终于来啦，我刚才还在想你呢。';
+  // P1-20 后主动消息只接受显式 JSON：{"send":true,"message":"..."}
+  window.__PROACTIVE_REPLY__ = '{"send":true,"message":"*伸了个懒腰，把杯子往你那边推了推* 你终于来啦，我刚才还在想你呢。"}';
   window.__PROACTIVE_EVENTS__ = [];
   document.addEventListener('aichat:session-updated', (e) => { window.__PROACTIVE_EVENTS__.push(e.detail || {}); });
   App.API.chatOnce = function () {
@@ -449,14 +450,54 @@ async function waitFor(page, expr, timeoutMs = 10000, intervalMs = 120) {
   if (afterSend.proactiveEvents >= 1) ok('发送后触发 session-updated 事件');
   else bad('发送后没有触发事件');
 
-  // 9c. 纯文本回复兼容（旧模型/未按 JSON 输出时仍当作要发送）
+  // 9c. P1-20（C08）：非 JSON 纯文本不再当作发送（旧行为会把模型复读文本当消息发出去）
   await resetForDecision('你终于来啦，我刚泡好茶。');
   const beforePlain = await proactiveSnapshot();
   const plainRes = await runCheck();
   await sleep(1500);
   const afterPlain = await proactiveSnapshot();
-  if (afterPlain.msgs === beforePlain.msgs + 1 && afterPlain.lastContent.indexOf('你终于来啦') >= 0) ok('纯文本回复按「发送」处理（兼容旧模型）');
-  else bad('纯文本回复未被发送（checkNow=' + plainRes + '）：' + JSON.stringify(afterPlain));
+  if (afterPlain.msgs === beforePlain.msgs) ok('纯文本回复不再当作发送（P1-20）');
+  else bad('纯文本回复仍被发送（checkNow=' + plainRes + '）：' + JSON.stringify(afterPlain));
+  if (afterPlain.dayCount === 0) ok('纯文本未发送时不消耗当日配额（P1-20）');
+  else bad('纯文本未发送却累计了当日配额：' + afterPlain.dayCount);
+
+  // 9d. P1-20：JSON 缺少显式 send:true 时同样不发送
+  await resetForDecision('{"message":"没有 send 字段也应拒绝"}');
+  const beforeNoSend = await proactiveSnapshot();
+  const noSendRes = await runCheck();
+  await sleep(1500);
+  const afterNoSend = await proactiveSnapshot();
+  if (afterNoSend.msgs === beforeNoSend.msgs) ok('JSON 缺少 send:true 时不发送（P1-20）');
+  else bad('缺少 send:true 的 JSON 仍被发送（checkNow=' + noSendRes + '）：' + JSON.stringify(afterNoSend));
+
+  // 9e. P1-21（C09）：决策期间会话被删除，写回时不得复活会话/留下僵尸消息
+  await resetForDecision('{"send":true,"message":"这条不应留下"}');
+  await page.eval(`(() => {
+    const orig = App.API.chatOnce;
+    window.__PROACTIVE_ORIG_CHAT_ONCE__ = orig;
+    App.API.chatOnce = function (opts) {
+      return orig(opts).then(function (res) {
+        return App.DB.del('sessions', 'sess_p').then(function () { return res; });
+      });
+    };
+    return true;
+  })()`);
+  const beforeOrphan = await page.eval(`(async () => {
+    const msgs = await App.DB.byIndex('messages', 'sessionId', 'sess_p');
+    return msgs.length;
+  })()`);
+  await runCheck();
+  await sleep(1800);
+  const afterOrphan = await page.eval(`(async () => {
+    const sess = await App.DB.get('sessions', 'sess_p');
+    const msgs = await App.DB.byIndex('messages', 'sessionId', 'sess_p');
+    return { sess: !!sess, msgs: msgs.length };
+  })()`);
+  if (afterOrphan.sess === false) ok('会话删除后不会被主动消息写回复活（P1-21）');
+  else bad('会话被主动消息写回复活了（P1-21 未生效）');
+  if (afterOrphan.msgs === beforeOrphan) ok('会话删除后不留下僵尸消息（P1-21）');
+  else bad('会话删除后留下 ' + (afterOrphan.msgs - beforeOrphan) + ' 条僵尸消息');
+  await page.eval(`(() => { App.API.chatOnce = window.__PROACTIVE_ORIG_CHAT_ONCE__; return true; })()`);
 
   // 恢复默认设置
   await page.eval(`(async () => { await App.Proactive.setRandomRange(60, 480); await App.Proactive.setIntervalMin(60); return true; })()`);

@@ -147,6 +147,157 @@ const SEED = `
   if (menuOk && menuOk.ok) ok('会话菜单含「存档」与「存档点」');
   else bad('会话菜单缺少存档入口', JSON.stringify(menuOk));
 
+  /* ==================================================================
+   * 6. 群聊存档：发言人保留 / 群聊开新对话 / 8 人上限（P1-11/12/13）
+   * ================================================================== */
+  console.log('\n[6] 群聊存档 / 群聊开新对话 / 8 人上限');
+  await page.eval(`(async () => {
+    const now = Date.now();
+    const names = ['苏晚','阿澈','小满','青禾','老宋','阿岚','小北','叶知','阿武'];
+    for (let i = 0; i < names.length; i++) {
+      const id = 'gchar_' + String.fromCharCode(97 + i); // gchar_a..gchar_i
+      await App.DB.put('characters', { id, name: names[i], type: i % 2 ? 'assistant' : 'companion', gender:'female', personality:'性格' + i, habits:'', background:'', worldviewId:'', firstMessage:'', alternateGreetings:[], systemPrompt:'', avatar:'', fieldOrigin:{}, createdAt: now, updatedAt: now });
+    }
+    const ids3 = ['gchar_a','gchar_b','gchar_c'];
+    await App.DB.put('groups', { id:'grp_save', name:'周末闲聊群', characterIds: ids3.slice(), avatar:'', createdAt: now, updatedAt: now });
+    await App.DB.put('sessions', { id:'gsess_save', kind:'group', title:'周末闲聊群', characterId:'', characterIds: ids3.slice(), groupId:'grp_save', personaId:'', presetId:'', model:'gpt-4o', providerId:'prov_chat', pinned:false, unread:0, isGenerating:false, greetingIndex:-1, scene:'', lorebookIds:['lb_keep'], lastText:'', lastRole:'', lastAt: now, createdAt: now, updatedAt: now });
+    await App.DB.bulkPut('messages', [
+      { id:'gm1', sessionId:'gsess_save', role:'assistant', content:'苏晚：晚上好呀。', speakerName:'苏晚', characterId:'gchar_a', variantIndex:0, isActive:true, status:'ok', createdAt: now - 3000 },
+      { id:'gm2', sessionId:'gsess_save', role:'user', content:'我刚到家。', variantIndex:0, isActive:true, status:'ok', createdAt: now - 2000 },
+      { id:'gm3', sessionId:'gsess_save', role:'assistant', content:'阿澈：欢迎回来。', speakerName:'阿澈', characterId:'gchar_b', variantIndex:0, isActive:true, status:'ok', createdAt: now - 1000 }
+    ]);
+    await App.DB.put('lorebooks', { id:'lb_keep', name:'群设定', entries:[], createdAt: now, updatedAt: now });
+    const ids8 = names.slice(0,8).map((_,i) => 'gchar_' + String.fromCharCode(97 + i));
+    await App.DB.put('groups', { id:'grp_g8', name:'八人群', characterIds: ids8.slice(), avatar:'', createdAt: now, updatedAt: now });
+    await App.DB.put('sessions', { id:'sess_g8', kind:'group', title:'八人群', characterId:'', characterIds: ids8.slice(), groupId:'grp_g8', personaId:'', presetId:'', model:'gpt-4o', providerId:'prov_chat', pinned:false, unread:0, isGenerating:false, greetingIndex:-1, scene:'', lorebookIds:[], lastText:'', lastRole:'', lastAt: now, createdAt: now, updatedAt: now });
+    const ids7 = ids8.slice(0,7);
+    await App.DB.put('groups', { id:'grp_g7', name:'七人群', characterIds: ids7.slice(), avatar:'', createdAt: now, updatedAt: now });
+    await App.DB.put('sessions', { id:'sess_g7', kind:'group', title:'七人群', characterId:'', characterIds: ids7.slice(), groupId:'grp_g7', personaId:'', presetId:'', model:'gpt-4o', providerId:'prov_chat', pinned:false, unread:0, isGenerating:false, greetingIndex:-1, scene:'', lorebookIds:[], lastText:'', lastRole:'', lastAt: now, createdAt: now, updatedAt: now });
+    return 'seeded-group';
+  })()`);
+
+  /* 6.1 群聊存档保留 kind / 成员 / 发言人（P1-11） */
+  const gSnap = await evalJSON(`(async () => {
+    const s = await App.Saves.snapshot('gsess_save', { name: '群聊存档' });
+    const list = await App.Saves.list({ sessionId: 'gsess_save' });
+    return { id:s.id, kind:s.kind, characterId:s.characterId, ids:s.characterIds, groupId:s.groupId, lb:s.lorebookIds, listLen:list.length,
+             spk:s.messages.map(m=>m.speakerName||''), cids:s.messages.map(m=>m.characterId||'') };
+  })()`);
+  const gSaveId = gSnap && gSnap.id;
+  const gSnapOk = gSnap && gSnap.kind === 'group' && gSnap.characterId === '' &&
+    Array.isArray(gSnap.ids) && gSnap.ids.length === 3 && gSnap.groupId === 'grp_save' &&
+    Array.isArray(gSnap.lb) && gSnap.lb.indexOf('lb_keep') >= 0 && gSnap.listLen === 1 &&
+    gSnap.spk[0] === '苏晚' && gSnap.spk[2] === '阿澈' && gSnap.cids[0] === 'gchar_a';
+  if (gSnapOk) ok('群聊存档保存 kind/成员/发言人（P1-11）', JSON.stringify(gSnap));
+  else bad('群聊存档字段不完整', JSON.stringify(gSnap));
+
+  /* 6.2 旧群聊存档（无 kind / 无发言人字段）读档时按成员名单兜底（P1-11） */
+  const legacy = await evalJSON(`(async () => {
+    const s = await App.Saves.get('${gSaveId}');
+    const old = JSON.parse(JSON.stringify(s));
+    old.id = 'save_legacy_group';
+    delete old.kind; delete old.characterIds; delete old.groupId; delete old.lorebookIds;
+    old.messages = old.messages.map(m => { const c = JSON.parse(JSON.stringify(m)); delete c.characterId; delete c.speakerName; return c; });
+    await App.DB.put('saves', old);
+    const r = await App.Saves.restore('save_legacy_group');
+    const msgs = await App.DB.byIndex('messages','sessionId','gsess_save');
+    msgs.sort((a,b)=>a.createdAt-b.createdAt);
+    return { count: r.count, spk: msgs.map(m=>m.speakerName||''), cids: msgs.map(m=>m.characterId||'') };
+  })()`);
+  if (legacy && legacy.count === 3 && legacy.spk[0] === '苏晚' && legacy.spk[2] === '阿澈') ok('旧存档读档按正文补回发言人', JSON.stringify(legacy));
+  else bad('旧存档发言人兜底失败', JSON.stringify(legacy));
+
+  /* 6.3 以群聊存档开新对话（P1-12，含无 kind 的旧存档兜底） */
+  const gNew = await evalJSON(`(async () => {
+    const s = await App.Saves.newFromSave('${gSaveId}');
+    const msgs = await App.DB.byIndex('messages','sessionId',s.id);
+    msgs.sort((a,b)=>a.createdAt-b.createdAt);
+    const s2 = await App.Saves.newFromSave('save_legacy_group');
+    const msgs2 = await App.DB.byIndex('messages','sessionId',s2.id);
+    return { id:s.id, kind:s.kind, cid:s.characterId, ids:s.characterIds, gid:s.groupId, lb:s.lorebookIds, count:msgs.length, spk:msgs.map(m=>m.speakerName||''),
+             legacyKind:s2.kind, legacyIds:s2.characterIds, legacyCount:msgs2.length };
+  })()`);
+  const gNewOk = gNew && gNew.kind === 'group' && gNew.cid === '' &&
+    Array.isArray(gNew.ids) && gNew.ids.length === 3 && gNew.gid === 'grp_save' && Array.isArray(gNew.lb) &&
+    gNew.count === 3 && gNew.spk[0] === '苏晚' &&
+    gNew.legacyKind === 'group' && gNew.legacyIds && gNew.legacyIds.length === 3 && gNew.legacyCount === 3;
+  if (gNewOk) ok('以群聊存档开新对话（旧存档按源会话兜底）', JSON.stringify(gNew));
+  else bad('群聊存档开新对话失败', JSON.stringify(gNew));
+
+  /* 6.4 模块级 8 人上限（P1-13）：create 与 addMembers 双层校验 */
+  const limit = await evalJSON(`(async () => {
+    const G = App.Group;
+    const ids9 = ['gchar_a','gchar_b','gchar_c','gchar_d','gchar_e','gchar_f','gchar_g','gchar_h','gchar_i'];
+    let err9 = '', errAdd = '';
+    try { await G.create({ name:'超限群', characterIds: ids9 }); } catch (e) { err9 = String((e && e.message) || e); }
+    const g8 = await G.create({ name:'恰好八人', characterIds: ids9.slice(0,8) });
+    try { await G.addMembers(g8.session, ['gchar_i']); } catch (e) { errAdd = String((e && e.message) || e); }
+    return { limit: G.MAX_MEMBERS, err9: err9, errAdd: errAdd };
+  })()`);
+  if (limit && limit.limit === 8 && limit.err9.indexOf('8') >= 0 && limit.errAdd.indexOf('8') >= 0) ok('create/addMembers 双层 8 人上限', JSON.stringify(limit));
+  else bad('8 人上限模块校验失败', JSON.stringify(limit));
+
+  /* 6.5 新建群聊页：选满 8 人后其余角色置灰、再点不增加（P1-13 UI） */
+  await page.eval(`App.Router.push('groupCreate')`);
+  await waitFor(`!!document.querySelector('.group-create-page .group-member-item')`, 8000);
+  const createUi = await evalJSON(`(async () => {
+    const rows = Array.prototype.slice.call(document.querySelectorAll('.group-create-page .group-member-item'));
+    for (let i = 0; i < 8 && i < rows.length; i++) rows[i].click();
+    await new Promise(r=>setTimeout(r, 150));
+    const countA = (document.querySelector('.group-count') || {}).textContent || '';
+    const disabled = document.querySelectorAll('.group-create-page .group-member-item.disabled').length;
+    const dis = document.querySelector('.group-create-page .group-member-item.disabled');
+    if (dis) dis.click();
+    await new Promise(r=>setTimeout(r, 150));
+    const countB = (document.querySelector('.group-count') || {}).textContent || '';
+    return { countA: countA, countB: countB, disabled: disabled, rows: rows.length };
+  })()`);
+  if (createUi && createUi.disabled >= 1 && createUi.countA.indexOf('已达上限 8 人') >= 0 && createUi.countA.indexOf('已选 8 人') >= 0 && createUi.countB.indexOf('已选 8 人') >= 0) {
+    ok('新建群聊页 8 人上限禁用态与提示', JSON.stringify(createUi));
+  } else bad('新建群聊页 8 人上限 UI 未生效', JSON.stringify(createUi));
+
+  /* 6.6 群管理页：已满 8 人时点「添加成员」给提示且不再打开选择器（P1-13 UI） */
+  await page.eval(`App.Router.push('groupManage', { sessionId: 'sess_g8' })`);
+  await waitFor(`!!document.querySelector('.group-manage-page .group-add-btn')`, 8000);
+  const manageUi = await evalJSON(`(async () => {
+    const add = document.querySelector('.group-manage-page .group-add-btn');
+    add.click();
+    await new Promise(r=>setTimeout(r, 400));
+    const pickers = document.querySelectorAll('.group-picker-item').length;
+    const txt = (document.body.innerText || '');
+    const tips = txt.indexOf('已达上限') >= 0 || txt.indexOf('最多') >= 0;
+    return { pickers: pickers, tips: tips };
+  })()`);
+  if (manageUi && manageUi.pickers === 0 && manageUi.tips) ok('群管理页 8 人上限提示且不打开选择器', JSON.stringify(manageUi));
+  else bad('群管理页 8 人上限未生效', JSON.stringify(manageUi));
+
+  /* 6.7 群管理页选择器：剩余名额选满后未选角色置灰、再选不增加（P1-13 UI） */
+  await page.eval(`App.Router.push('groupManage', { sessionId: 'sess_g7' })`);
+  await waitFor(`!!document.querySelector('.group-manage-page .group-add-btn')`, 8000);
+  const pickerUi = await evalJSON(`(async () => {
+    const add = document.querySelector('.group-manage-page .group-add-btn');
+    add.click();
+    await new Promise(r=>setTimeout(r, 500));
+    const rows = Array.prototype.slice.call(document.querySelectorAll('.group-picker-item'));
+    if (!rows.length) return { error: 'no picker rows' };
+    rows[0].click();
+    await new Promise(r=>setTimeout(r, 200));
+    const hint1 = (document.querySelector('.group-picker-hint') || {}).textContent || '';
+    const disabled = document.querySelectorAll('.group-picker-item.disabled').length;
+    const dis = document.querySelector('.group-picker-item.disabled');
+    if (dis) dis.click();
+    await new Promise(r=>setTimeout(r, 200));
+    const hint2 = (document.querySelector('.group-picker-hint') || {}).textContent || '';
+    const selected = document.querySelectorAll('.group-picker-item.selected').length;
+    App.UI.closeTopOverlay && App.UI.closeTopOverlay();
+    return { hint1: hint1, hint2: hint2, disabled: disabled, selected: selected, rows: rows.length };
+  })()`);
+  if (pickerUi && pickerUi.disabled >= 1 && pickerUi.hint1.indexOf('已达上限') >= 0 && pickerUi.selected === 1) {
+    ok('群管理页选择器剩余名额达上限置灰与提示', JSON.stringify(pickerUi));
+  } else bad('群管理页选择器 8 人上限 UI 未生效', JSON.stringify(pickerUi));
+  await page.eval(`App.Router.push('chatList')`);
+  await sleep(300);
+
   await page.screenshot(path.join(SHOTS, '99-saves-menu.png'));
   await page.eval(`App.UI.closeTopOverlay && App.UI.closeTopOverlay()`);
 

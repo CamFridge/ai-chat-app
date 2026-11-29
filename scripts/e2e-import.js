@@ -312,6 +312,177 @@ async function openCreate(page) {
   if (notSavedText === 0) ok('长文字生成不自动保存');
   else bad('长文字生成后自动保存了：' + notSavedText);
   await page.screenshot(path.join(SHOTS, '122-import-text.png'));
+  // ---------- 5. 整库备份往返（v1.4.4 P0-1 / P1-1 / P1-2） ----------
+  await page.eval(`(async () => {
+    const now = Date.now();
+    await App.DB.put('characters', { id: 'char_bk', type: 'companion', name: '备份角色', worldviewId: 'wv-modern', personality: '安静', habits: '', background: '', speechStyle: '', catchphrases: '', scenario: '', firstMessage: '你好。', exampleDialogues: [], systemPrompt: '', draft: {}, fieldOrigin: {}, generatedAt: now, createdAt: now, updatedAt: now });
+    await App.DB.put('sessions', { id: 'sess_bk', title: '备份会话', characterId: 'char_bk', personaId: '', presetId: '', model: 'gpt-4o', providerId: 'prov_guide', pinned: false, updatedAt: now, createdAt: now });
+    await App.DB.put('messages', { id: 'msg_bk1', sessionId: 'sess_bk', role: 'assistant', content: '备份开场白', variantIndex: 0, isActive: true, status: 'ok', errorText: '', tokensIn: 0, tokensOut: 0, createdAt: now + 1 });
+    await App.DB.put('messages', { id: 'msg_bk2', sessionId: 'sess_bk', role: 'user', content: '备份用户消息', variantIndex: 0, isActive: true, status: 'ok', errorText: '', tokensIn: 0, tokensOut: 0, createdAt: now + 2 });
+    await App.DB.put('lorebooks', { id: 'lb_bk', name: '备份世界书', worldviewId: 'wv-modern', enabled: true, createdAt: now, updatedAt: now });
+    await App.DB.put('loreEntries', { id: 'le_bk', lorebookId: 'lb_bk', title: '条目', content: '条目内容', keywords: ['备份'], enabled: true, createdAt: now, updatedAt: now });
+    await App.DB.put('saves', { id: 'save_bk', sessionId: 'sess_bk', characterId: 'char_bk', title: '备份存档点', messageCount: 2, snapshot: { messages: [] }, createdAt: now, updatedAt: now });
+    await App.DB.put('groups', { id: 'grp_bk', name: '备份群聊', memberIds: ['char_bk'], createdAt: now, updatedAt: now });
+    await App.DB.put('characterImages', { id: 'img_bk', characterId: 'char_bk', dataUri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', createdAt: now });
+    return true;
+  })()`);
+  await page.eval(`(async () => { await App.Router.push('settings'); await new Promise(r => setTimeout(r, 800)); return true; })()`);
+  await sleep(400);
+  if (await page.eval(`!!document.querySelector('.cfg-settings-page')`)) ok('备份往返：打开设置页');
+  else bad('备份往返：设置页未打开');
+
+  const clickPrimary = `(() => {
+    var b = document.querySelector('.modal-wrap.show .modal-foot .btn.primary');
+    if (!b) return 'notfound';
+    b.click();
+    return 'ok';
+  })()`;
+
+  // 拦截 file.export（浏览器 mock 会触发下载），记录真实导出的 payload
+  await page.eval(`(() => {
+    window.__AICHAT_EXPORTED__ = null;
+    var orig = App.Bridge.call;
+    App.Bridge.call = function (method, args, opts) {
+      if (method === 'file.export') {
+        window.__AICHAT_EXPORTED__ = { name: (args && args.name) || '', data: (args && args.data) || '' };
+        return Promise.resolve({ ok: true, path: '/mock/' + ((args && args.name) || 'backup.json') });
+      }
+      return orig.apply(App.Bridge, arguments);
+    };
+    return true;
+  })()`);
+  if ((await page.eval(jsClickText('.cfg-cell', '导出备份'))) === 'ok') ok('备份往返：点击「导出备份」');
+  else bad('备份往返：找不到「导出备份」按钮');
+  await waitFor(page, `(() => !!document.querySelector('.modal-wrap.show .btn.primary'))()`, 3000);
+  if ((await page.eval(clickPrimary)) === 'ok') ok('备份往返：确认导出（明文提示）');
+  else bad('备份往返：导出确认按钮不可用');
+  if (await waitFor(page, `(() => !!window.__AICHAT_EXPORTED__)()`, 8000)) ok('备份往返：导出完成');
+  else bad('备份往返：导出未完成');
+
+  const expObj = await page.eval(`(() => { try { return JSON.parse(window.__AICHAT_EXPORTED__.data || '{}'); } catch (e) { return {}; } })()`);
+  const expTables = (expObj && expObj.tables) || {};
+  const expKeys = Object.keys(expTables);
+  if (Number(expObj.version) === 2) ok('备份往返：导出格式 version = 2（P0-1）');
+  else bad('备份往返：导出 version 不是 2：' + String(expObj.version));
+  if (expKeys.length === 14) ok('备份往返：导出包含 14 张数据表');
+  else bad('备份往返：导出表数量异常：' + expKeys.length + '（' + expKeys.join(',') + '）');
+  if (
+    (expTables.saves || []).length === 1 &&
+    (expTables.groups || []).length === 1 &&
+    (expTables.lorebooks || []).length === 1 &&
+    (expTables.loreEntries || []).length === 1 &&
+    (expTables.characterImages || []).length === 1
+  ) ok('备份往返：P1-2 缺失的 5 张表已进入备份');
+  else bad('备份往返：备份缺少 saves/groups/lorebooks/loreEntries/characterImages');
+  if ((expTables.messages || []).length === 2 && (expTables.sessions || []).length === 1) ok('备份往返：消息/会话已导出');
+  else bad('备份往返：核心表导出数量异常');
+  if (expObj.settings && expObj.settings.onboarding_completed === true) ok('备份往返：settings 随备份导出');
+  else bad('备份往返：settings 未随备份导出');
+  const expJson = JSON.stringify(expTables.providers || []);
+  if (!/"apiKey"|"api_key"|"key"\s*:/.test(expJson)) ok('备份往返：providers 已剔除 API Key');
+  else bad('备份往返：providers 仍含 API Key 字段');
+
+  // 5a. 非法导入：结构不合法时不改动数据（P1-1/SEC-12 校验先行）
+  const beforeBad = await page.eval(`(async () => ({
+    chars: await App.DB.count('characters'),
+    msgs: await App.DB.count('messages')
+  }))()`);
+  await page.eval(`(() => { window.__AICHAT_MOCK_FILE__ = { name: 'broken.json', data: '{"app":"aichat","version":2,"tables":{"messages":{}}}' }; return true; })()`);
+  if ((await page.eval(jsClickText('.cfg-cell', '导入备份'))) === 'ok') ok('备份往返：非法导入-点击「导入备份」');
+  else bad('备份往返：非法导入-找不到导入按钮');
+  await sleep(1200);
+  const afterBad = await page.eval(`(async () => ({
+    chars: await App.DB.count('characters'),
+    msgs: await App.DB.count('messages')
+  }))()`);
+  if (afterBad.chars === beforeBad.chars && afterBad.msgs === beforeBad.msgs) ok('备份往返：非法备份被拒绝，原有数据未改动');
+  else bad('备份往返：非法备份改动了数据');
+
+  // 版本白名单：不认识的版本必须拒绝
+  await page.eval(`(() => { window.__AICHAT_MOCK_FILE__ = { name: 'v9.json', data: '{"app":"aichat","version":9,"tables":{}}' }; return true; })()`);
+  if ((await page.eval(jsClickText('.cfg-cell', '导入备份'))) === 'ok') ok('备份往返：未知版本-点击「导入备份」');
+  await sleep(900);
+  if (await page.eval(`(async () => (await App.DB.count('characters')) === ` + String(beforeBad.chars) + `)()`)) ok('备份往返：未知版本被拒绝');
+  else bad('备份往返：未知版本没有被拒绝');
+
+  // 5b. 清库后导入：先清空 DB，再放一个带 Key 的旧 Provider，验证导入原子性与旧 Key 清理
+  const backupData = await page.eval('window.__AICHAT_EXPORTED__.data');
+  await page.eval(`(async () => {
+    await App.Bridge.call('secure.set', { key: 'key:prov_old', value: 'sk-old-provider-key' });
+    await App.DB.put('providers', { id: 'prov_old', name: '旧 API', baseUrl: 'https://old.example.com/v1', defaultModel: 'gpt-4o-mini', role: 'chat', createdAt: 1, updatedAt: 1 });
+    await App.DB.clearAll();
+    await App.DB.put('providers', { id: 'prov_old', name: '旧 API', baseUrl: 'https://old.example.com/v1', defaultModel: 'gpt-4o-mini', role: 'chat', createdAt: 1, updatedAt: 1 });
+    return true;
+  })()`);
+  if (await page.eval(`(async () => (await App.DB.count('messages')) === 0)()`)) ok('备份往返：清库后消息为空');
+  else bad('备份往返：清库失败');
+  await page.eval(`(() => { window.__AICHAT_MOCK_FILE__ = { name: 'backup-roundtrip.json', data: window.__AICHAT_EXPORTED__.data }; return true; })()`);
+  if ((await page.eval(jsClickText('.cfg-cell', '导入备份'))) === 'ok') ok('备份往返：点击「导入备份」');
+  else bad('备份往返：找不到「导入备份」按钮');
+  await waitFor(page, `(() => !!document.querySelector('.modal-wrap.show .btn.primary'))()`, 4000);
+  if ((await page.eval(clickPrimary)) === 'ok') ok('备份往返：确认导入');
+  else bad('备份往返：导入确认按钮不可用');
+  const restoredOk = await waitFor(page, `(async () => {
+    try { return (await App.DB.count('messages')) === 2 && (await App.DB.count('characters')) === 1 && (await App.DB.count('saves')) === 1; } catch (e) { return false; }
+  })()`, 15000);
+  if (restoredOk) ok('备份往返：导入后行数一致（messages=2 / characters=1 / saves=1）');
+  else bad('备份往返：导入后行数不一致');
+  const restored = await page.eval(`(async () => {
+    const chars = await App.DB.all('characters');
+    const msgs = await App.DB.byIndex('messages', 'sessionId', 'sess_bk');
+    const onboarding = await App.DB.settings.get('onboarding_completed', false);
+    const oldKey = await App.Bridge.call('secure.get', { key: 'key:prov_old' });
+    return {
+      charName: ((chars[0] || {}).name) || '',
+      msgText: msgs.map(function (m) { return String(m.content || ''); }).join('|'),
+      onboarding: onboarding === true,
+      oldKey: (oldKey && oldKey.value) || '',
+      lorebooks: await App.DB.count('lorebooks'),
+      loreEntries: await App.DB.count('loreEntries'),
+      groups: await App.DB.count('groups'),
+      characterImages: await App.DB.count('characterImages')
+    };
+  })()`);
+  if (restored.charName === '备份角色') ok('备份往返：角色关键字段恢复正确');
+  else bad('备份往返：角色未正确恢复：' + restored.charName);
+  if (restored.msgText === '备份开场白|备份用户消息') ok('备份往返：消息内容逐字恢复');
+  else bad('备份往返：消息内容不一致：' + restored.msgText);
+  if (restored.onboarding === true) ok('备份往返：设置恢复正确');
+  else bad('备份往返：设置未恢复');
+  if (restored.lorebooks === 1 && restored.loreEntries === 1 && restored.groups === 1 && restored.characterImages === 1) ok('备份往返：P1-2 的 5 张表全部恢复');
+  else bad('备份往返：部分表未恢复：' + JSON.stringify(restored));
+  const oldKeyGone = await waitFor(page, `(async () => {
+    try { const r = await App.Bridge.call('secure.get', { key: 'key:prov_old' }); return !(r && r.value); } catch (e) { return false; }
+  })()`, 5000);
+  if (oldKeyGone) ok('备份往返：旧 Provider 的 Key 已清理（异步完成）');
+  else bad('备份往返：旧 Provider 的 Key 未清理（5s 后仍存在）');
+
+  // 5c. 旧版 v1 备份（payload.data 格式）向后兼容
+  await page.eval(`(async () => { await App.Router.push('settings'); await new Promise(r => setTimeout(r, 800)); return true; })()`);
+  await sleep(400);
+  const v1Payload = {
+    app: 'aichat',
+    version: 1,
+    data: {
+      characters: [{ id: 'char_v1', type: 'companion', name: 'V1角色', createdAt: Date.now() }],
+      sessions: [],
+      messages: []
+    },
+    settings: { onboarding_completed: true }
+  };
+  await page.eval(`(() => { window.__AICHAT_MOCK_FILE__ = { name: 'backup-v1.json', data: ${JSON.stringify(JSON.stringify(v1Payload))} }; return true; })()`);
+  if ((await page.eval(jsClickText('.cfg-cell', '导入备份'))) === 'ok') ok('备份往返：v1 备份-点击「导入备份」');
+  else bad('备份往返：v1 备份-找不到导入按钮');
+  await waitFor(page, `(() => !!document.querySelector('.modal-wrap.show .btn.primary'))()`, 4000);
+  await page.eval(clickPrimary);
+  const v1Ok = await waitFor(page, `(async () => {
+    try { const rows = await App.DB.all('characters'); return rows.length === 1 && rows[0].name === 'V1角色'; } catch (e) { return false; }
+  })()`, 15000);
+  if (v1Ok) ok('备份往返：旧版 v1（payload.data）备份可正常导入');
+  else bad('备份往返：v1 备份导入失败');
+  if (await page.eval(`(async () => (await App.DB.count('messages')) === 0)()`)) ok('备份往返：v1 导入后旧数据被完整替换');
+  else bad('备份往返：v1 导入后残留旧消息');
+
   const errors = await page.eval(`JSON.stringify(window.__e2eErrors || [])`);
   const errList = JSON.parse(errors || '[]');
   if (!errList.length) ok('无未捕获 JS 异常');

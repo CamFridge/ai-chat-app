@@ -421,6 +421,18 @@
   var pointerEl = null;
   var pointerTarget = null;
   var pointerTimer = null;
+  var pointerClickBound = false;
+
+  // C16：document click 监听全局只注册一次，避免每次 pointAt 重建节点时重复注册
+  function bindPointerClick() {
+    if (pointerClickBound) return;
+    pointerClickBound = true;
+    document.addEventListener('click', function (ev) {
+      if (!pointerEl) return;
+      if (ev.target && (ev.target.closest && ev.target.closest('.guide-pointer, .bubble-panel, .guide-steps'))) return;
+      G.clearPointer();
+    }, true);
+  }
 
   function pointerLayer() {
     if (pointerEl && pointerEl.parentNode) return pointerEl;
@@ -434,14 +446,7 @@
         '<div class="guide-pointer-label"></div>'
     });
     layer.appendChild(pointerEl);
-    if (!pointerEl.__bound) {
-      pointerEl.__bound = true;
-      document.addEventListener('click', function (ev) {
-        if (!pointerEl) return;
-        if (ev.target && (ev.target.closest && ev.target.closest('.guide-pointer, .bubble-panel, .guide-steps'))) return;
-        G.clearPointer();
-      }, true);
-    }
+    bindPointerClick();
     return pointerEl;
   }
 

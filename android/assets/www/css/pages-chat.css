@@ -1472,3 +1472,15 @@ html[data-theme="amoled"] body.has-chat-bg .chat-page .composer-input-wrap {
   color: var(--brand);
   border-color: var(--brand);
 }
+
+/* ===== v1.5.1 气泡按内容收缩（2026-11-14 用户反馈：撤销 v1.4.4「铺满整列」） =====
+   头像 32px + 间距 8px = 40px 仍是最宽上限：短消息按内容收缩，长文本到上限后换行。
+   只作用于 .chat-page，帮助抽屉（.help-msg-list）复用 .msg 不受影响。 */
+.chat-page .msg .msg-body { flex: 0 1 auto; max-width: calc(100% - 40px); }
+.chat-page .msg-bubble { width: auto; max-width: 100%; }
+/* iMessage 皮肤隐藏头像，不能再减 40px */
+body[data-chat-style="imessage"] .chat-page .msg .msg-body { max-width: 100%; }
+/* 纯图片气泡保持内容宽度，避免整条透明底 */
+.chat-page .msg-bubble.attach-only { width: auto; max-width: 100%; }
+/* Chrome 70 无 flex gap 时 base.css 用 margin 兜底；iMessage 无头像，左右都不留 8px */
+.no-flex-gap body[data-chat-style="imessage"] .chat-page .msg > .msg-body { margin-left: 0; margin-right: 0; }

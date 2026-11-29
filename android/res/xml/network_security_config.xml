@@ -1,9 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 用户可填写任意 OpenAI 兼容端点（含局域网 http 服务），因此允许明文流量 -->
-    <base-config cleartextTrafficPermitted="true">
+    <!-- P1-15（SEC-02）：默认只允许 HTTPS。
+         明文 http 仅放行本机调试地址（与核对：Net.java 的 LOCAL_HOSTS 保持一致），
+         用户填写的公网 http 地址会被 JS 与原生双重拒绝。 -->
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
 </network-security-config>

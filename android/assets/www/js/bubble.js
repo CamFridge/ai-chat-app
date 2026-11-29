@@ -645,7 +645,11 @@
   /* ======================================================================
      六、「怎么走」：调用引导 API，解析为可点击步骤
      ====================================================================== */
+  var nextStepBusy = false;   // C17：单飞，避免连点重复请求
+  var nextStepSeq = 0;        // C17：请求序号，丢弃过期响应
+
   function runNextStep() {
+    if (nextStepBusy) return Promise.resolve();
     var ctx = getContext();
     if (!ctx || !ctx.pageId) {
       UI().toast('还没进入页面，稍等一下再试', 'error');
@@ -653,9 +657,19 @@
     }
     var ui = UI();
     if (!ui || !App.API) { UI().toast('API 模块未加载', 'error'); return Promise.resolve(); }
+
+    nextStepBusy = true;
+    var seq = ++nextStepSeq;
+    function stale() { return seq !== nextStepSeq; }
+    function pageGone() {
+      var now = getContext();
+      return !now || !now.pageId || now.pageId !== ctx.pageId;
+    }
+
     openPanel({ title: '怎么走', body: null, loading: true, loadingText: '正在结合当前页面想下一步…' });
 
     return App.DB.query('providers', { where: { role: 'guide' } }).then(function (rows) {
+      if (stale() || pageGone()) return null;
       var provider = (rows || [])[0] || null;
       if (!provider) {
         closePanel(true);
@@ -676,6 +690,7 @@
         params: { temperature: 0.3, max_tokens: 600 },
         timeoutMs: 30000
       }).then(function (r) {
+        if (stale() || pageGone()) return null; // 页面已切换/有更新的请求，丢弃过期结果
         if (!r || !r.ok) {
           closePanel(true);
           openNextStepError((r && r.error) || { code: 'unknown', message: '没有返回内容' }, ctx, runNextStep);
@@ -687,10 +702,14 @@
         return null;
       });
     }).catch(function (e) {
+      if (stale()) return null;
       console.error('[bubble] 怎么走失败', e);
       closePanel(true);
       openNextStepError(e || { code: 'unknown', message: '请求失败' }, ctx, runNextStep);
       return null;
+    }).then(function (x) {
+      nextStepBusy = false;
+      return x;
     });
   }
 

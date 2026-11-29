@@ -51,22 +51,34 @@ import java.util.Map;
 public class MainActivity extends Activity {
 
     private static final String TAG = "AiChat";
-    private static final String HOST = "app.local";
+    static final String HOST = "app.local";
     private static final int REQ_IMAGE = 1001;
     private static final int REQ_IMPORT = 1002;
     private static final int REQ_NOTIFY = 1003;
+    private static final int REQ_EXPORT = 1004;
+    // 导入/导出统一的备份上限，与 db.js 的 DB.BACKUP_MAX_BYTES 保持一致（P1-4）
+    private static final int MAX_BACKUP_BYTES = 32 * 1024 * 1024;
 
     private WebView webView;
     private Bridge bridge;
+    // P1-14 的来源校验不能直接调 WebView.getUrl()：JavaBridge 线程调用会抛
+    // "A WebView method was called on thread 'JavaBridge'"（Android 9 / WebView 70 实测）。
+    // 这里在 WebViewClient 回调（UI 线程）里缓存当前页面 URL，供 Bridge 线程只读访问。
+    private volatile String pageUrl = "https://" + HOST + "/index.html";
     private String pendingImageId;
     private int pendingImageMaxSide = 1024;
     private int pendingImageQuality = 88;
     private boolean pendingImageSlice = false;
     private String pendingImportId;
+    private String pendingExportId;
+    private String pendingExportName;
+    private byte[] pendingExportBytes;
+    private String pendingNotifyId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 10.03.1114：按用户要求取消 SEC-05 的 FLAG_SECURE，恢复系统截屏/录屏可用。
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             getWindow().setStatusBarColor(Color.parseColor("#EDEDED"));
             getWindow().setNavigationBarColor(Color.parseColor("#F7F7F7"));
@@ -105,12 +117,23 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // SEC-11：禁止 WebView 加载混合内容（http 图片/脚本），只允许 https 与本地 data:
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             s.setOffscreenPreRaster(false);
         }
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (url != null) pageUrl = url;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (url != null) pageUrl = url;
+            }
+
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return serveAsset(request.getUrl());
@@ -124,7 +147,14 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (uri != null && HOST.equals(uri.getHost())) return false;
+                if (uri == null) return true;
+                if (HOST.equals(uri.getHost())) return false;
+                String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+                // SEC-19：外跳只放行 http/https，intent:/file:/javascript: 等一律拒绝
+                if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                    Toast.makeText(MainActivity.this, "已拦截不支持的链接", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
                 try {
                     Intent i = new Intent(Intent.ACTION_VIEW, uri);
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -139,12 +169,18 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(ConsoleMessage cm) {
-                if (cm != null) {
+                // SEC-07：发布版不把网页 console 转发到 logcat，避免聊天内容落盘
+                if (cm != null && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                     Log.d(TAG, "console: " + cm.message() + " @" + cm.sourceId() + ":" + cm.lineNumber());
                 }
                 return true;
             }
         });
+    }
+
+    /** Bridge 来源校验用：返回缓存的当前页面 URL（可在任意线程安全读取）。 */
+    String currentPageUrl() {
+        return pageUrl;
     }
 
     private WebResourceResponse serveAsset(Uri uri) {
@@ -219,8 +255,10 @@ public class MainActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                // N-15：并发选图会错配 requestId，直接拒绝后一次请求
                 if (pendingImageId != null) {
-                    bridge.deliverError(pendingImageId, "cancel", "上一次选择尚未结束");
+                    bridge.deliverError(requestId, "busy", "上一次图片选择尚未结束");
+                    return;
                 }
                 pendingImageId = requestId;
                 pendingImageMaxSide = Math.max(64, Math.min(2048, maxSide));
@@ -244,6 +282,11 @@ public class MainActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                // N-15：并发导入同样拒绝，避免 pendingImportId 被覆盖
+                if (pendingImportId != null) {
+                    bridge.deliverError(requestId, "busy", "上一次文件选择尚未结束");
+                    return;
+                }
                 pendingImportId = requestId;
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.setType("*/*");
@@ -258,40 +301,127 @@ public class MainActivity extends Activity {
         });
     }
 
-    /* ---------------- 文件导出 ---------------- */
+    /* ---------------- 文件导出（SAF：用户选择保存位置，P1-3） ---------------- */
+    /** SEC-08：导出文件名只取 basename，去掉路径分隔符/控制字符与 ..，并强制 .json 后缀。 */
+    private static String safeExportName(String name) {
+        String n = name == null ? "" : name;
+        int slash = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
+        if (slash >= 0) n = n.substring(slash + 1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            if (c < 32 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?'
+                    || c == '"' || c == '<' || c == '>' || c == '|') continue;
+            sb.append(c);
+        }
+        n = sb.toString().replace("..", "").trim();
+        if (n.length() == 0) n = "aichat-backup.json";
+        if (n.length() > 80) n = n.substring(0, 80);
+        if (!n.toLowerCase().endsWith(".json")) n = n + ".json";
+        return n;
+    }
+
     void exportFile(final String requestId, final String name, final String data) {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (pendingExportId != null) {
+                    bridge.deliverError(requestId, "busy", "上一次导出尚未结束");
+                    return;
+                }
+                String fileName = safeExportName(name);
+                byte[] bytes;
                 try {
-                    File dir = getExternalFilesDir(null);
-                    if (dir == null) dir = getFilesDir();
-                    File out = new File(dir, name == null || name.length() == 0 ? "aichat-export.json" : name);
-                    FileOutputStream fos = new FileOutputStream(out);
-                    fos.write(data == null ? new byte[0] : data.getBytes(StandardCharsets.UTF_8));
-                    fos.close();
-                    JSONObject r = new JSONObject();
-                    r.put("ok", true);
-                    r.put("path", out.getAbsolutePath());
-                    bridge.deliver(requestId, true, r);
-                    Toast.makeText(MainActivity.this, "已导出到 " + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                    bytes = data == null ? new byte[0] : data.getBytes(StandardCharsets.UTF_8);
                 } catch (Exception e) {
                     bridge.deliverError(requestId, "unknown", "导出失败：" + e.getMessage());
+                    return;
+                }
+                if (bytes.length > MAX_BACKUP_BYTES) {
+                    bridge.deliverError(requestId, "unknown", "备份体积超过 32MB 上限，无法导出");
+                    return;
+                }
+                pendingExportId = requestId;
+                pendingExportName = fileName;
+                pendingExportBytes = bytes;
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("application/json");
+                intent.putExtra(Intent.EXTRA_TITLE, fileName);
+                try {
+                    startActivityForResult(intent, REQ_EXPORT);
+                } catch (Exception e) {
+                    pendingExportId = null;
+                    pendingExportName = null;
+                    pendingExportBytes = null;
+                    bridge.deliverError(requestId, "unknown", "无法打开保存位置选择器");
                 }
             }
         });
     }
 
-    /** Android 13+ 通知权限（主动消息后台提醒用）。结果通过 notify.status 查询，不回调 JS。 */
-    public void requestNotificationPermission() {
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFY);
+    private void handleExportResult(final String id, final String name, final byte[] bytes, final Uri uri) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                OutputStream os = null;
+                try {
+                    os = getContentResolver().openOutputStream(uri, "wt");
+                    if (os == null) throw new IOException("无法写入所选位置");
+                    os.write(bytes == null ? new byte[0] : bytes);
+                    os.flush();
+                    os.close();
+                    os = null;
+                    JSONObject r = new JSONObject();
+                    r.put("ok", true);
+                    r.put("name", name == null ? "backup.json" : name);
+                    bridge.deliver(id, true, r);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(MainActivity.this, "已导出到你选择的位置", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                } catch (Exception e) {
+                    try { if (os != null) os.close(); } catch (Exception ignore) { }
+                    bridge.deliverError(id, "unknown", "导出失败：" + e.getMessage());
                 }
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "request notification permission failed", t);
+        }).start();
+    }
+
+    /** N-16：通知权限必须在主线程申请，并把结果回传给对应 JS 调用。 */
+    void requestNotificationPermission(final String requestId) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (Build.VERSION.SDK_INT < 33) {
+                    if (bridge != null) bridge.notifyPermissionResult(requestId);
+                    return;
+                }
+                try {
+                    if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        if (bridge != null) bridge.notifyPermissionResult(requestId);
+                        return;
+                    }
+                    pendingNotifyId = requestId;
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFY);
+                } catch (Throwable t) {
+                    Log.w(TAG, "request notification permission failed", t);
+                    if (bridge != null) bridge.deliverError(requestId, "notify", "无法申请通知权限");
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFY) {
+            String id = pendingNotifyId;
+            pendingNotifyId = null;
+            if (bridge != null && id != null) bridge.notifyPermissionResult(id);
         }
     }
 
@@ -322,6 +452,19 @@ public class MainActivity extends Activity {
                 return;
             }
             handleImportResult(id, data.getData());
+        } else if (requestCode == REQ_EXPORT) {
+            String id = pendingExportId;
+            String fileName = pendingExportName;
+            byte[] bytes = pendingExportBytes;
+            pendingExportId = null;
+            pendingExportName = null;
+            pendingExportBytes = null;
+            if (id == null) return;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                bridge.deliverError(id, "cancel", "已取消导出");
+                return;
+            }
+            handleExportResult(id, fileName, bytes, data.getData());
         }
     }
 
@@ -471,7 +614,7 @@ public class MainActivity extends Activity {
                     while ((n = is.read(buf)) > 0) {
                         bos.write(buf, 0, n);
                         total += n;
-                        if (total > 8 * 1024 * 1024) throw new IOException("文件过大（超过 8MB）");
+                        if (total > MAX_BACKUP_BYTES) throw new IOException("文件过大（超过 32MB）");
                     }
                     is.close();
                     JSONObject r = new JSONObject();

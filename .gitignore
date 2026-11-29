@@ -1,10 +1,17 @@
-build/
-gen/
-classes/
-dex/
-*.idsig
+# 构建中间产物（保留 build/ 下的历史发布包，但中间目录不入库）
+build/tmp/
+build/*.idsig
+
+# 签名私钥：绝不提交（构建请用环境变量 AICHAT_KEYSTORE 指向仓库外路径）
 keystore/
-tools/
-.avd/
-.android-home/
-node_modules/
+*.jks
+*.keystore
+
+# 本地工具链与大文件
+tools/android-sdk/
+tools/cmdline-tools.zip
+tools/cmdline-tools-tmp/
+
+# 日志与临时文件
+*.log
+.tmp-extract/

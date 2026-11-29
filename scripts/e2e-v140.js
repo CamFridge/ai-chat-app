@@ -127,8 +127,12 @@ ok('pages-chat.css 有 text-mode 样式', /\.text-mode/.test(read('css/pages-cha
 
 section('8. 构建与文档');
 const build = fs.readFileSync(path.join(ROOT, 'scripts', 'build.ps1'), 'utf8');
-ok('build.ps1 VersionName=1.4.0', /\$VersionName\s*=\s*'1\.4\.0'/.test(build));
-ok('build.ps1 VersionCode 递增', /\$VersionCode\s*=\s*'1[3-9]'/.test(build));
+// R-01：版本号唯一来源是 AndroidManifest.xml，构建脚本从 Manifest 解析（不再硬编码）
+const manifestText = fs.readFileSync(path.join(ROOT, 'android', 'AndroidManifest.xml'), 'utf8');
+const mVersionName = (manifestText.match(/android:versionName="([^"]+)"/) || [])[1];
+const mVersionCode = (manifestText.match(/android:versionCode="(\d+)"/) || [])[1];
+ok('build.ps1 从 AndroidManifest.xml 解析版本', /AndroidManifest\.xml/.test(build) && /versionName/.test(build));
+ok('版本号唯一来源=Manifest（versionName/versionCode 均存在）', !!mVersionName && !!mVersionCode);
 
 console.log('\n================ v1.4.0 静态冒烟结果 ================');
 console.log('  通过: ' + pass + '   失败: ' + fails.length);

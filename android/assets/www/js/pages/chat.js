@@ -34,7 +34,8 @@
       root.style.overflow = 'hidden';
       root.classList.add('chat-page');
 
-      var sessionId = params && params.sessionId;
+      // C07：兼容旧调用方传入 params.id（guide.js 曾用 id 作为会话参数名）
+      var sessionId = (params && (params.sessionId || params.id)) || '';
       if (!sessionId) {
         root.appendChild(App.UI.errorState({
           title: '缺少会话参数', desc: '请从聊天列表进入会话。',
@@ -58,6 +59,8 @@
         hasOlder: false,
         loadingOlder: false,
         streaming: null,
+        starting: false,   // P1-7：一次生成从点击到 st.streaming 置位之间的同步占位
+        sending: false,    // P1-7：发送落库到流开始之间的同步占位（防连点双发）
         drawer: null,
         destroyed: false,
         followBottom: true,
@@ -807,7 +810,7 @@
         }
       }
       function switchVariant(m, dir) {
-        if (st.streaming) { toast('正在生成，请先停止'); return; }
+        if (isBusy()) { toast('正在生成，请先停止'); return; }
         ensureVariants(m);
         if (m.variants[m.variantIndex]) m.variants[m.variantIndex].content = m.content || '';
         var next = m.variantIndex + dir;
@@ -905,7 +908,7 @@
         st.lastError = target.status === 'error'
           ? { code: target.errorCode || 'unknown', message: target.errorText }
           : null;
-        persist(target).then(function () {
+        persistOrWarn(target).then(function () {
           if (st.destroyed) return null;
           replaceMsgEl(target);
           if (st.followBottom) scrollToBottom(true);
@@ -923,6 +926,22 @@
         st.streaming = null;
         var target = s.target;
         var info = safeErrorInfo(err);
+        // P1-9（C05）：继续生成失败时保留已写内容，只清错误状态并提示
+        if (s.mode === 'continue' && String(target.content || '').trim()) {
+          target.status = 'ok';
+          target.errorText = '';
+          target.errorCode = '';
+          setGeneratingUI(false);
+          K.setGenerating(sessionId, false);
+          st.lastError = { code: info.code, message: info.title };
+          persistOrWarn(target).then(function () {
+            if (st.destroyed) return;
+            replaceMsgEl(target);
+          });
+          syncGuide();
+          toast(info.title, 'error');
+          return;
+        }
         target.status = 'error';
         target.errorText = info.title + (info.hint ? '：' + info.hint : '') +
           (err && err.message && info.code === 'unknown' ? '（' + err.message + '）' : '');
@@ -930,10 +949,10 @@
         setGeneratingUI(false);
         K.setGenerating(sessionId, false);
         st.lastError = { code: info.code, message: info.title };
-        persist(target).then(function () {
+        persistOrWarn(target).then(function () {
           if (st.destroyed) return;
           replaceMsgEl(target);
-        }).catch(function () { /* 忽略 */ });
+        });
         syncGuide();
         toast(info.title, 'error');
       }
@@ -947,10 +966,10 @@
         setGeneratingUI(false);
         K.setGenerating(sessionId, false);
         st.lastError = { code: info.code, message: info.title };
-        persist(target).then(function () {
+        persistOrWarn(target).then(function () {
           if (st.destroyed) return;
           replaceMsgEl(target);
-        }).catch(function () { /* 忽略 */ });
+        });
         syncGuide();
         toast(info.title, 'error');
         return null;
@@ -1021,13 +1040,20 @@
         var G = groupApi();
         if (!G || typeof G.decideSpeaker !== 'function') return Promise.resolve(null);
         var p;
+        var warned = false;
         try {
           p = G.decideSpeaker({
             session: st.session,
             members: st.members,
             messages: history,
             provider: st.provider,
-            model: (st.session && st.session.model) || ''
+            model: (st.session && st.session.model) || '',
+            onFallback: function () {
+              // V14-09：判断发言人失败时轻提示，而不是完全静默轮换
+              if (warned) return;
+              warned = true;
+              try { toast('这条回复由谁来说没判断出来，先按顺序轮换', 'info'); } catch (e) { /* 忽略 */ }
+            }
           });
         } catch (e) { return Promise.resolve(null); }
         return Promise.resolve(p).then(function (spk) {
@@ -1089,12 +1115,12 @@
         });
       }
 
-      // 群聊流式展示时去掉模型回复开头的「【角色名】」
+      // 群聊流式展示时去掉模型回复开头的「【角色名】」（V14-08：同时剥掉名字后的全角/半角冒号）
       function stripLeadingSpeaker(text, loose) {
         var s = String(text || '');
         if (!st.isGroup) return s;
-        var m = /^\s*【([^】]{1,30})】\s*/.exec(s);
-        if (!m) m = /^\s*\[([^\]]{1,30})\]\s*/.exec(s);
+        var m = /^\s*【([^】]{1,30})】\s*[:：]?\s*/.exec(s);
+        if (!m) m = /^\s*\[([^\]]{1,30})\]\s*[:：]?\s*/.exec(s);
         if (!m) return s;
         var name = String(m[1] || '').trim();
         var hit = false;
@@ -1102,10 +1128,42 @@
         return (hit || loose) ? s.slice(m[0].length) : s;
       }
 
+      // P0-2：统计上下文里图片附件的数量（判断是否需要提示「已降级纯文本」）
+      function ctxImageCount(messages) {
+        var n = 0;
+        (messages || []).forEach(function (m) {
+          var atts = (m && m.attachments) || [];
+          atts.forEach(function (a) { if (a && a.kind === 'image') n++; });
+        });
+        return n;
+      }
+
+      // P1-7：流式开始是异步的（prepareContext 完成后才置 st.streaming），
+      // 用同步的 st.starting 覆盖这段空窗，避免用户连点造成两条流。
+      function isBusy() { return !!(st.streaming || st.starting); }
+
+      // P1-19：落库失败时至少提示一次（配额不足是聊天记录丢失的主要来源）
+      function persistOrWarn(m) {
+        // P1-6：消息已被删除（如流式中删除/清空会话）时不再写回，避免"复活"
+        if (!m || !m.id) return Promise.resolve(null);
+        if (st.messages && st.messages.indexOf(m) < 0) return Promise.resolve(null);
+        return persist(m).catch(function (err) {
+          var quota = err && (
+            /quota/i.test(String(err.name || '')) ||
+            /quota|空间不足|storage/i.test(String(err.message || ''))
+          );
+          if (quota && !st.quotaWarned) {
+            st.quotaWarned = true;
+            toast('设备存储空间不足，聊天记录可能无法保存', 'error');
+          }
+          return null;
+        });
+      }
+
       // 发起一次流式请求。opts: {target, history, mode:'new'|'regen'|'continue'}
       function requestStream(opts) {
         var target = opts.target;
-        if (st.streaming) { toast('正在生成，请先停止'); return Promise.resolve(); }
+        if (isBusy()) { toast('正在生成，请先停止'); return Promise.resolve(); }
         if (st.destroyed) return Promise.resolve();
         if (!st.character && !st.isGroup) {
           return Promise.resolve(failTarget(target, { code: 'unknown', message: '会话角色已被删除，无法继续聊天', title: '无法发送' }));
@@ -1125,6 +1183,8 @@
         if (ready && ready.ok === false) {
           return Promise.resolve(failTarget(target, { code: 'unknown', message: ready.reason || 'API 配置不完整', title: 'API 配置不完整' }));
         }
+        // P1-7：同步占位，覆盖 prepareContext 的异步空窗，阻止并发第二条流
+        st.starting = true;
 
         var history = (opts.history || []).slice();
         if (opts.mode === 'continue') {
@@ -1133,6 +1193,8 @@
         var params = K.paramsOf(st.preset);
 
         function begin(prepped) {
+          st.starting = false;
+          if (st.destroyed || st.streaming) return Promise.resolve();
           var ctx = prepped.ctx;
           var s = {
             target: target,
@@ -1143,9 +1205,15 @@
             mode: opts.mode,
             ctxTokens: (ctx && ctx.usedTokens) || 0,
             startedAt: U.now(),
-            pending: false
+            pending: false,
+            visionRetried: false
           };
           st.streaming = s;
+          // P1-8（C04）：历史被截断时提示一次（截断在上下文组装阶段已完成）
+          if (ctx && ctx.truncated && !st.truncatedWarned) {
+            st.truncatedWarned = true;
+            toast('历史消息过长，部分内容已截断用于本次生成', 'error');
+          }
           target.status = 'streaming';
           target.errorText = '';
           target.errorCode = '';
@@ -1153,7 +1221,7 @@
           setGeneratingUI(true);
           replaceMsgEl(target);
           var save = U.throttle(function () {
-            if (st.streaming === s && !s.discard) persist(target).catch(function () { /* 节流落库失败可容忍 */ });
+            if (st.streaming === s && !s.discard) persistOrWarn(target);
           }, 600);
           function schedule() {
             if (s.pending) return;
@@ -1164,37 +1232,78 @@
               applyStreaming(s);
             });
           }
-          try {
-            s.handle = App.API.chatStream({
-              provider: provider,
-              model: model,
-              messages: (ctx && ctx.messages) || [],
-              params: params,
-              onDelta: function (chunk) {
-                if (typeof chunk !== 'string' || !chunk || st.streaming !== s) return;
-                s.generated += chunk;
-                target.content = s.base + s.generated;
-                schedule();
-                save();
-              },
-              onDone: function (res) {
-                if (st.streaming !== s) return;
-                var text = res && typeof res.text === 'string' ? res.text : '';
-                var finalText = s.base + (text || s.generated);
-                finalizeOk(s, finalText, res && res.usage);
-              },
-              onError: function (err) {
-                if (st.streaming !== s) return;
-                if (s.stopped || (err && (err.code === 'cancel' || err.code === 'aborted'))) {
-                  finalizeOk(s, target.content, null);
-                } else {
+          // P0-2：请求前把上下文统一转成 API messages（图片进 image_url、文件文本拼入），
+          // 并按模型能力做降级与单请求图片体积控制。
+          var supportsImages = !(App.API && typeof App.API.modelSupportsImages === 'function') ||
+            App.API.modelSupportsImages(model);
+          var rawImageCount = ctxImageCount((ctx && ctx.messages) || []);
+          function buildApiMessages(textOnly) {
+            var baseMsgs = (ctx && ctx.messages) || [];
+            if (!App.API || typeof App.API.toApiMessages !== 'function') return baseMsgs.slice();
+            return App.API.toApiMessages(baseMsgs, { preserveOrder: true, textOnly: !!textOnly });
+          }
+          var apiMessages = buildApiMessages(!supportsImages);
+          if (supportsImages && App.API && typeof App.API.limitImageBytes === 'function') {
+            var limited = App.API.limitImageBytes(apiMessages);
+            if (limited.dropped) {
+              toast('本次请求图片总大小超过上限，已省略最早的 ' + limited.dropped + ' 张图片', 'error');
+            }
+          }
+          if (!supportsImages && rawImageCount) {
+            toast('当前模型不支持图片输入，已按纯文本发送', 'error');
+          }
+          function startRequest(msgs) {
+            try {
+              s.handle = App.API.chatStream({
+                provider: provider,
+                model: model,
+                messages: msgs,
+                params: params,
+                onDelta: function (chunk) {
+                  if (typeof chunk !== 'string' || !chunk || st.streaming !== s) return;
+                  s.generated += chunk;
+                  target.content = s.base + s.generated;
+                  schedule();
+                  save();
+                },
+                onDone: function (res) {
+                  if (st.streaming !== s) return;
+                  var text = res && typeof res.text === 'string' ? res.text : '';
+                  var finalText = s.base + (text || s.generated);
+                  finalizeOk(s, finalText, res && res.usage);
+                },
+                onError: function (err) {
+                  if (st.streaming !== s) return;
+                  if (s.stopped || (err && (err.code === 'cancel' || err.code === 'aborted'))) {
+                    finalizeOk(s, target.content, null);
+                    return;
+                  }
+                  // 图片相关错误 → 自动重试一次纯文本（P0-2，s.visionRetried 防死循环）
+                  var hasImages = App.API && typeof App.API.countImages === 'function' && App.API.countImages(msgs) > 0;
+                  if (
+                    !s.visionRetried &&
+                    hasImages &&
+                    App.API &&
+                    typeof App.API.isImageRelatedError === 'function' &&
+                    App.API.isImageRelatedError(err) &&
+                    typeof App.API.stripImagesToText === 'function'
+                  ) {
+                    s.visionRetried = true;
+                    s.generated = '';
+                    s.base = opts.mode === 'continue' ? String(target.content || '') : '';
+                    App.API.stripImagesToText(msgs);
+                    toast('当前模型不支持图片，已改用纯文本重试', 'error');
+                    startRequest(msgs);
+                    return;
+                  }
                   finalizeError(s, err);
                 }
-              }
-            });
-          } catch (e) {
-            finalizeError(s, { code: 'unknown', message: (e && e.message) || '请求失败' });
+              });
+            } catch (e) {
+              finalizeError(s, { code: 'unknown', message: (e && e.message) || '请求失败' });
+            }
           }
+          startRequest(apiMessages);
           scrollToBottom(true);
           return Promise.resolve();
         }
@@ -1206,6 +1315,7 @@
           if (!prepped || !prepped.ctx) throw new Error('上下文为空');
           return begin(prepped);
         }).catch(function (err) {
+          st.starting = false;
           console.error('[chat] 生成前置准备失败', err);
           failTarget(target, { code: 'unknown', message: '上下文组装失败：' + ((err && err.message) || ''), title: '生成失败' });
           return null;
@@ -1386,6 +1496,9 @@
 
       function send() {
         if (st.streaming) { stopStream(); return; }
+        // P1-7：上一条流已发起但尚未开始（prepareContext 中）时，直接忽略连点；
+        // st.sending 用来覆盖「用户消息落库 → 请求发起」这段异步窗口，避免双发。
+        if (st.starting || st.sending) { toast('正在生成，请先停止'); return; }
         var text = String(inputEl.value || '').replace(/\s+$/, '');
         var attach = st.pendingAttach || null;
         if (!text.trim() && !attach) { toast('请输入内容或添加附件'); return; }
@@ -1396,6 +1509,7 @@
         if (!st.character && !st.isGroup) { toast('会话角色已被删除，无法继续聊天', 'error'); return; }
         st.lastDraft = text;
         st.pendingAttach = null;
+        st.sending = true; // P1-7：同步占位，关闭 D.put 异步窗口内的连点
         renderAttachChips();
         inputEl.value = '';
         autosize();
@@ -1422,7 +1536,10 @@
           return K.touchSession(sessionId, rec);
         }).then(function () {
           return createReplyFor(st.messages[st.messages.length - 1]);
+        }).then(function () {
+          st.sending = false;
         }).catch(function (err) {
+          st.sending = false;
           console.error('[chat] 发送失败', err);
           // 用户消息都没落库成功：把文本与附件还回输入区
           if (!inputEl.value) inputEl.value = st.lastDraft;
@@ -1459,7 +1576,7 @@
       }
 
       function regenerate(target) {
-        if (st.streaming) { toast('正在生成，请先停止'); return; }
+        if (isBusy()) { toast('正在生成，请先停止'); return; }
         var idx = st.messages.indexOf(target);
         if (idx < 0) return;
         var history = st.messages.slice(0, idx);
@@ -1485,7 +1602,7 @@
       }
 
       function continueGeneration(target) {
-        if (st.streaming) { toast('正在生成，请先停止'); return; }
+        if (isBusy()) { toast('正在生成，请先停止'); return; }
         if (!target || target !== lastMessage() || target.role !== 'assistant') {
           toast('只能在最后一条回复上继续生成');
           return;
@@ -1499,30 +1616,26 @@
       }
 
       function retryMessage(target) {
-        if (st.streaming) { toast('正在生成，请先停止'); return; }
+        if (isBusy()) { toast('正在生成，请先停止'); return; }
         if (target.status !== 'error') return;
         var idx = st.messages.indexOf(target);
         if (idx < 0) return;
         if (target.role !== 'assistant') { toast('用户消息无法重试，请重新发送'); return; }
-        var history = st.messages.slice(0, idx);
+        // P1-9（C05）：重试不清已有 content / variants。
+        // 有内容（如「继续生成」失败）时按续写模式重试；空内容才重新生成。
+        var hasContent = !!String(target.content || '').trim();
+        var mode = hasContent ? 'continue' : 'regen';
+        var history = hasContent ? st.messages.slice(0, idx + 1) : st.messages.slice(0, idx);
         var hasUser = false;
         history.forEach(function (m) { if (m.role === 'user' && String(m.content || '').trim()) hasUser = true; });
         if (!hasUser) { toast('没有可用的对话历史'); return; }
-        target.content = '';
         target.status = 'streaming';
         target.errorText = '';
         target.errorCode = '';
-        if (!Array.isArray(target.variants)) target.variants = [];
-        if (target.variants.length) {
-          var vi = typeof target.variantIndex === 'number' ? target.variantIndex : 0;
-          if (vi < 0 || vi >= target.variants.length) vi = target.variants.length - 1;
-          target.variantIndex = vi;
-          target.variants[vi] = { content: '', createdAt: U.now() };
-        }
         persist(target).then(function () {
           if (st.destroyed) return;
           replaceMsgEl(target);
-          return requestStream({ target: target, history: history, mode: 'regen' });
+          return requestStream({ target: target, history: history, mode: mode });
         }).catch(function (err) {
           console.error('[chat] 重试失败', err);
           toast('重试失败', 'error');
@@ -1532,11 +1645,14 @@
       /* ---------------- 消息操作 ---------------- */
       function copyMessage(m) {
         U.copyText(m.content || '').then(function (ok) {
-          toast(ok ? '已复制' : '复制失败', ok ? 'ok' : 'error');
+          // SEC-18：剪贴板可能被其他应用读取，明示含聊天内容
+          toast(ok ? '已复制到剪贴板（含聊天内容，请注意隐私）' : '复制失败', ok ? 'ok' : 'error');
         }).catch(function () { toast('复制失败', 'error'); });
       }
 
       function editMessage(m) {
+        // P1-10（C06）：流式中的消息正被增量覆盖，编辑会被冲掉，先拒绝
+        if (st.streaming && st.streaming.target === m) { toast('正在生成中，请先停止生成再编辑'); return; }
         K.prompt({
           title: '编辑消息',
           message: m.role === 'assistant' ? '修改 AI 回复内容' : '修改你的消息',
@@ -1594,8 +1710,20 @@
       }
 
       function deleteMessage(m) {
+        if (!m) return;
         K.confirm({ title: '删除消息', message: '删除后不可恢复，确定删除这条消息吗？', okText: '删除', danger: true }).then(function (ok) {
           if (!ok) return;
+          // P1-6（C02）：删到流式消息时先放弃并中止本次流，再删除；
+          // 否则流结束时的 persist 会把已删消息写回去（复活）。
+          if (st.streaming && st.streaming.target === m) {
+            var s = st.streaming;
+            s.discard = true;
+            s.stopped = true;
+            try { if (s.handle && typeof s.handle.abort === 'function') s.handle.abort(); } catch (e) { /* 忽略 */ }
+            st.streaming = null;
+            setGeneratingUI(false);
+            K.setGenerating(sessionId, false);
+          }
           return D.del('messages', m.id).then(function () {
             st.messages = st.messages.filter(function (x) { return x.id !== m.id; });
             syncIndex();
@@ -1632,7 +1760,11 @@
         var now = U.now();
         var newSession = {
           id: U.uid('sess'),
-          title: ((st.session.title || '对话') + '（分支）').slice(0, 40),
+          title: (function () {
+            var t = String(st.session.title || '对话');
+            // V14-18：先截断原标题再拼「（分支）」，避免后缀被 40 字上限截掉
+            return (t.length > 36 ? t.slice(0, 36) : t) + '（分支）';
+          })(),
           characterId: st.session.characterId || '',
           personaId: st.session.personaId || '',
           presetId: st.session.presetId || '',
@@ -1666,8 +1798,25 @@
           newSession.lastText = String(last.content || '').slice(0, 80);
           newSession.lastRole = last.role || '';
         }
-        return D.put('sessions', newSession).then(function () {
-          return copies.length ? D.bulkPut('messages', copies) : null;
+        // V14-18：群聊分支不能与源会话共用同一条群记录（改名/加成员会互相影响），复制成独立 groups 记录
+        var groupP = Promise.resolve(null);
+        if (st.isGroup && st.session.groupId) {
+          groupP = D.get('groups', st.session.groupId).then(function (g) {
+            if (!g) return null;
+            var gc = {};
+            Object.keys(g).forEach(function (k) { gc[k] = g[k]; });
+            gc.id = U.uid('grp');
+            gc.createdAt = now;
+            gc.updatedAt = now;
+            if (Array.isArray(g.characterIds)) gc.characterIds = g.characterIds.slice();
+            return D.put('groups', gc).then(function () { return gc.id; });
+          }).catch(function () { return null; });
+        }
+        return groupP.then(function (newGroupId) {
+          if (newGroupId) newSession.groupId = newGroupId;
+          return D.put('sessions', newSession).then(function () {
+            return copies.length ? D.bulkPut('messages', copies) : null;
+          });
         }).then(function () {
           if (st.destroyed) return null;
           toast('已分出分支（' + copies.length + ' 条消息）', 'ok');
@@ -1680,17 +1829,21 @@
       }
 
       function openMsgMenu(m) {
+        // P1-6（C02）：流式中的消息不允许编辑/重生成/删除等会破坏流状态的操作
+        var streamingTarget = !!(st.streaming && st.streaming.target === m);
         var items = [
-          { id: 'copy', value: 'copy', label: '复制', icon: 'copy' },
-          { id: 'edit', value: 'edit', label: '编辑内容', icon: 'edit' }
+          { id: 'copy', value: 'copy', label: '复制', icon: 'copy' }
         ];
-        if (m.role === 'assistant') {
-          items.push({ id: 'regen', value: 'regen', label: '重新生成', icon: 'refresh' });
-          if (m === lastMessage()) items.push({ id: 'continue', value: 'continue', label: '继续生成', icon: 'play' });
+        if (!streamingTarget) {
+          items.push({ id: 'edit', value: 'edit', label: '编辑内容', icon: 'edit' });
+          if (m.role === 'assistant') {
+            items.push({ id: 'regen', value: 'regen', label: '重新生成', icon: 'refresh' });
+            if (m === lastMessage()) items.push({ id: 'continue', value: 'continue', label: '继续生成', icon: 'play' });
+          }
+          items.push({ id: 'branch', value: 'branch', label: '从这里分支对话', icon: 'link' });
+          items.push({ id: 'delete', value: 'delete', label: '删除消息', icon: 'delete', danger: true });
         }
-        items.push({ id: 'branch', value: 'branch', label: '从这里分支对话', icon: 'link' });
-        items.push({ id: 'delete', value: 'delete', label: '删除消息', icon: 'delete', danger: true });
-        K.sheet({ title: '消息操作', items: items, cancelText: '取消' }).then(function (item) {
+        K.sheet({ title: streamingTarget ? '消息操作（生成中仅可复制）' : '消息操作', items: items, cancelText: '取消' }).then(function (item) {
           var act = K.itemId(item);
           if (!act) return;
           if (act === 'copy') return copyMessage(m);
@@ -2060,10 +2213,14 @@
             st.streaming = null;
           }
           K.setGenerating(sessionId, false);
+          // 数据-16：消息删除 + 会话删除放进同一个事务，避免中途失败留下半删状态
           return D.byIndex('messages', 'sessionId', sessionId).then(function (msgs) {
-            return D.delMany('messages', (msgs || []).map(function (m) { return m.id; }));
-          }).then(function () {
-            return D.del('sessions', sessionId);
+            var ids = (msgs || []).map(function (m) { return m.id; });
+            return D.writeTx(['messages', 'sessions'], function (tx) {
+              var mos = tx.store('messages');
+              for (var mi = 0; mi < ids.length; mi++) mos.delete(ids[mi]);
+              tx.store('sessions').delete(sessionId);
+            });
           }).then(function () {
             // 群聊：级联删除群记录（v1.4.0）
             var gid = st.session && st.session.groupId;
@@ -2329,6 +2486,7 @@
           st.session.scene = val;
           return D.put('sessions', st.session).then(function () {
             st.scene = val;
+            renderTopbar(); // C10：切换场景后立即刷新顶部场景条
             toast(val ? '场景已切换：' + (val.length > 20 ? val.slice(0, 20) + '…' : val) : '场景已设为「由上下文自由判断」', 'ok');
             return null;
           });
@@ -2742,6 +2900,11 @@
             if (!st.session.model) {
               var model = current.defaultModel || (current.models && current.models[0]) || '';
               if (model) { st.session.model = model; changed = true; }
+            } else if (Array.isArray(current.models) && current.models.length &&
+                       current.models.indexOf(st.session.model) < 0) {
+              // C11：原 API 的模型被删除/改名后，旧模型名会一直 404；回落到当前可用模型
+              var reset = current.defaultModel || current.models[0];
+              if (reset && reset !== st.session.model) { st.session.model = reset; changed = true; }
             }
             if (changed) D.put('sessions', st.session).catch(function () { /* 忽略 */ });
           }

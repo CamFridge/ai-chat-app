@@ -33,17 +33,20 @@ public final class NotificationHelper {
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "角色主动消息", NotificationManager.IMPORTANCE_DEFAULT);
             ch.setDescription("角色在空闲时主动发来消息的提醒");
             ch.setShowBadge(true);
+            // SEC-06（N-18）：锁屏不显示通知内容，避免在锁屏泄露聊天正文
+            ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
             nm.createNotificationChannel(ch);
         } catch (Throwable t) {
             // 忽略：渠道创建失败不影响主流程
         }
     }
 
-    public static void schedule(Context ctx, long delayMs, String title, String body) {
+    /** N-17：排期失败要如实返回 false（厂商限制、未授权通知等），由 JS 提示用户。 */
+    public static boolean schedule(Context ctx, long delayMs, String title, String body) {
         try {
             ensureChannel(ctx);
             AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-            if (am == null) return;
+            if (am == null) return false;
             Intent intent = new Intent(ctx, ProactiveReceiver.class);
             intent.putExtra(EXTRA_TITLE, title == null ? "AI 聊天" : title);
             intent.putExtra(EXTRA_BODY, body == null ? "" : body);
@@ -52,8 +55,9 @@ public final class NotificationHelper {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             long at = System.currentTimeMillis() + Math.max(1000L, delayMs);
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            return true;
         } catch (Throwable t) {
-            // 忽略：排期失败（如厂商限制）只影响后台提醒
+            return false;
         }
     }
 
@@ -74,12 +78,17 @@ public final class NotificationHelper {
         }
     }
 
-    /** granted | denied | unsupported */
+    /** granted | denied | unsupported（N-17：同时检查系统通知开关，不只看权限） */
     public static String permission(Context ctx) {
-        if (Build.VERSION.SDK_INT < 33) return "granted";
         try {
-            int r = ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS");
-            return r == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return "unsupported";
+            if (!nm.areNotificationsEnabled()) return "denied";
+            if (Build.VERSION.SDK_INT >= 33) {
+                int r = ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS");
+                return r == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
+            }
+            return "granted";
         } catch (Throwable t) {
             return "unknown";
         }
@@ -107,9 +116,18 @@ public final class NotificationHelper {
                     .setContentText(body == null ? "" : body)
                     .setStyle(new Notification.BigTextStyle().bigText(body == null ? "" : body))
                     .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_SECRET)
                     .setContentIntent(contentIntent);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 b.setCategory(Notification.CATEGORY_MESSAGE);
+                // SEC-06（N-18）：锁屏/未解锁时只显示通用文案，不展示聊天正文
+                Notification publicVersion = new Notification.Builder(ctx)
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle("AI 聊天")
+                        .setContentText("有新消息")
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .build();
+                b.setPublicVersion(publicVersion);
             }
             nm.notify(NOTIFY_ID, b.build());
         } catch (Throwable t) {

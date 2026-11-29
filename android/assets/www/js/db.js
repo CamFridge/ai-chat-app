@@ -48,6 +48,8 @@
         reject(new Error('当前环境不支持 IndexedDB'));
         return;
       }
+      var done = false;
+      var blockedTimer = null;
       var req = window.indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = function (e) {
         var db = req.result;
@@ -79,16 +81,32 @@
         });
       };
       req.onsuccess = function () {
+        if (done) return;
+        done = true;
+        if (blockedTimer) clearTimeout(blockedTimer);
         _db = req.result;
         _db.onversionchange = function () { try { _db.close(); } catch (e) {} _db = null; _opening = null; };
         _db.onclose = function () { _db = null; _opening = null; };
         resolve(_db);
       };
       req.onerror = function () {
+        if (done) return;
+        done = true;
+        if (blockedTimer) clearTimeout(blockedTimer);
         _opening = null;
         reject(req.error || new Error('IndexedDB 打开失败'));
       };
-      req.onblocked = function () { /* 其他页面占用旧版本，等待其关闭 */ };
+      // 数据-11：其他页面占用旧版本导致升级被阻塞时，不能永久挂起——超时后明确报错
+      req.onblocked = function () {
+        if (done) return;
+        if (blockedTimer) clearTimeout(blockedTimer);
+        blockedTimer = setTimeout(function () {
+          if (done) return;
+          done = true;
+          _opening = null;
+          reject(new Error('数据库升级被其他页面占用，等待超时；请关闭其他页面后重试'));
+        }, 8000);
+      };
     });
     return _opening;
   }
@@ -103,6 +121,13 @@
 
   DB.ready = function () { return openDB().then(function () { return true; }); };
   DB.TABLES = STORES.slice();
+
+  // 备份格式版本与表清单（P0-1/P1-2）：导出与导入共用同一份定义，避免两套清单漂移。
+  DB.BACKUP_VERSION = 2;
+  DB.BACKUP_TABLES = STORES.filter(function (t) { return t !== 'settings'; });
+  // 导入/导出一致的上限：超过上限时拒绝导出/导入并提示（P1-4）。
+  DB.BACKUP_MAX_BYTES = 32 * 1024 * 1024;
+  DB.BACKUP_WARN_BYTES = 16 * 1024 * 1024;
 
   DB.get = function (table, id) {
     return store(table, 'readonly').then(function (s) {
@@ -269,9 +294,82 @@
   };
 
   /* ---------------- 数据导入/导出辅助（不含 Key） ---------------- */
+
+  // 在单个事务里完成多表写入；回调抛错时事务 abort，已写内容由 IndexedDB 自动回滚。
+  // 用于「先删后写」必须原子完成的场景（导入备份 P1-1、读档 P1-5）。
+  DB.writeTx = function (tables, fn) {
+    var names = (tables || []).filter(function (t) { return STORES.indexOf(t) >= 0; });
+    if (!names.length) return Promise.reject(new Error('没有可写入的数据表'));
+    return openDB().then(function (db) {
+      var tx = db.transaction(names, 'readwrite');
+      var api = { tx: tx, store: function (name) { return tx.objectStore(name); } };
+      var failed = null;
+      try { fn(api); } catch (e) { failed = e; }
+      if (failed) {
+        try { tx.abort(); } catch (ignore) { /* 忽略 */ }
+        return Promise.reject(failed);
+      }
+      return txDone(tx);
+    });
+  };
+
+  function settingsEntries(raw) {
+    var entries = [];
+    if (!raw) return entries;
+    if (Array.isArray(raw)) {
+      raw.forEach(function (row) {
+        if (row && row.key !== undefined && row.key !== null) entries.push({ key: String(row.key), value: row.value });
+      });
+      return entries;
+    }
+    if (typeof raw === 'object') {
+      Object.keys(raw).forEach(function (k) { entries.push({ key: k, value: raw[k] }); });
+    }
+    return entries;
+  }
+
+  // 原子替换整库：单事务内 clear + put 全部数据表与 settings（P0-1/P1-1/P1-2）。
+  // 任意一步出错事务 abort，旧数据完整保留；成功返回各表写入行数。
+  DB.replaceAllAtomic = function (data, settingsRaw) {
+    var tables = DB.BACKUP_TABLES;
+    var staged = {};
+    var i;
+    for (i = 0; i < tables.length; i++) {
+      var t = tables[i];
+      var rows = (data && data[t]) || [];
+      if (!Array.isArray(rows)) return Promise.reject(new Error('备份中的「' + t + '」不是数组'));
+      var clean = [];
+      for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+        var rec = Object.assign({}, row);
+        if (!rec.id) rec.id = App.Util.uid(t.slice(0, 4));
+        clean.push(rec);
+      }
+      staged[t] = clean;
+    }
+    var entries = settingsEntries(settingsRaw);
+    return openDB().then(function (db) {
+      var names = tables.concat(['settings']);
+      var tx = db.transaction(names, 'readwrite');
+      var counts = {};
+      tables.forEach(function (name) {
+        var os = tx.objectStore(name);
+        os.clear();
+        staged[name].forEach(function (rec) { os.put(rec); });
+        counts[name] = staged[name].length;
+      });
+      var sos = tx.objectStore('settings');
+      sos.clear();
+      entries.forEach(function (e) { sos.put({ key: e.key, value: e.value }); });
+      counts.settings = entries.length;
+      return txDone(tx).then(function () { return counts; });
+    });
+  };
+
   DB.exportAll = function () {
-    var tables = STORES.filter(function (t) { return t !== 'settings'; });
-    var out = { app: 'aichat', version: 2, exportedAt: Date.now(), tables: {} };
+    var tables = DB.BACKUP_TABLES;
+    var out = { app: 'aichat', version: DB.BACKUP_VERSION, exportedAt: Date.now(), tables: {} };
     return tables.reduce(function (p, t) {
       return p.then(function () { return DB.all(t).then(function (rows) { out.tables[t] = rows; }); });
     }, Promise.resolve()).then(function () {
@@ -282,29 +380,5 @@
         return out;
       });
     });
-  };
-
-  DB.importAll = function (data, opts) {
-    opts = opts || {};
-    if (!data || !data.tables) return Promise.reject(new Error('备份数据格式不正确'));
-    var tables = STORES.filter(function (t) { return t !== 'settings'; });
-    if (opts.replace) {
-      return tables.reduce(function (p, t) {
-        return p.then(function () { return DB.clear(t); });
-      }, Promise.resolve()).then(function () { return doImport(data); });
-    }
-    return doImport(data);
-
-    function doImport(d) {
-      return tables.reduce(function (p, t) {
-        var rows = (d.tables && d.tables[t]) || [];
-        return p.then(function () { return DB.bulkPut(t, rows); });
-      }, Promise.resolve()).then(function () {
-        var s = d.settings || {};
-        return Object.keys(s).reduce(function (p, k) { return p.then(function () { return DB.settings.set(k, s[k]); }); }, Promise.resolve());
-      }).then(function () {
-        return { ok: true, tables: tables.length };
-      });
-    }
   };
 })();

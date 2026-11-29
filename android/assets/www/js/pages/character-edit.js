@@ -138,7 +138,7 @@
     list.appendChild(genderRow());
 
     // 头像
-    list.appendChild(fieldRow('avatar', '头像地址（可空）', state.card.avatar, { multiline: false, placeholder: '图片 URL 或留空用文字头像' }));
+    list.appendChild(fieldRow('avatar', '头像地址（可空）', state.card.avatar, { multiline: false, placeholder: '本地图片（data:image）或留空用文字头像' }));
 
     // 世界观
     list.appendChild(worldviewRow());
@@ -1293,6 +1293,12 @@
 
     var card = state.card;
     var now = Kit.now();
+
+    // SEC-11：头像默认只允许本地内联图片（data:image），远程 URL 不保存、不加载
+    if (card.avatar && !/^data:image\//i.test(String(card.avatar))) {
+      card.avatar = '';
+      UI.toast('头像仅支持本地上传图片，远程地址已清除', 'error');
+    }
 
     // 字段变化过（systemPrompt 被清空）或用户没改过 systemPrompt → 重建
     if (!card.systemPrompt || (card.fieldOrigin || {}).systemPrompt !== 'user') {

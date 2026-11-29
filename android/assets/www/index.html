@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#07c160">
   <meta name="format-detection" content="telephone=no">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' data:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
   <title>AI 聊天</title>
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/pages-config.css">
@@ -15,13 +16,7 @@
   <link rel="stylesheet" href="css/pages-group.css">
   <link rel="stylesheet" href="css/pages-persona.css">
   <link rel="stylesheet" href="css/pages-tavern.css">
-  <script>
-    /* 首屏主题预置：避免打开时闪白/闪黑（正式值在 IndexedDB 中，此处为快速缓存） */
-    try {
-      var t = localStorage.getItem('aichat.theme') || 'light';
-      if (t === 'dark' || t === 'amoled' || t === 'light') document.documentElement.setAttribute('data-theme', t);
-    } catch (e) {}
-  </script>
+  <script src="js/theme-boot.js"></script>
 </head>
 <body>
   <div id="app" class="shell">

@@ -115,7 +115,8 @@
   UI.avatar = function (name, uri, size) {
     var cls = 'avatar' + (size && size !== 'md' ? ' ' + size : '');
     var el = UI.el('div', { class: cls, 'aria-hidden': 'true' });
-    var isImg = uri && /^(data:image\/|https?:\/\/|file:)/i.test(String(uri));
+    // SEC-11：默认只允许本地内联图片（data:image）；远程 http(s) URL 不自动加载，避免追踪/隐私泄露
+    var isImg = uri && /^data:image\//i.test(String(uri));
     if (isImg) {
       var img = document.createElement('img');
       img.alt = '';

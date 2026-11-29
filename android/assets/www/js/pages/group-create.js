@@ -99,6 +99,12 @@
 
   function selectedIds() { return state.order.slice(); }
 
+  // P1-13（V14-03）：群聊最多 8 位成员
+  function maxMembers() {
+    var G = Group();
+    return Number(G && G.MAX_MEMBERS) || 8;
+  }
+
   function toggle(id) {
     if (!id) return;
     if (state.selected[id]) {
@@ -106,22 +112,42 @@
       var at = state.order.indexOf(id);
       if (at >= 0) state.order.splice(at, 1);
     } else {
+      if (state.order.length >= maxMembers()) {
+        toast('群聊最多支持 ' + maxMembers() + ' 位成员', 'error');
+        return;
+      }
       state.selected[id] = true;
       state.order.push(id);
     }
     updateSummary();
+    refreshDisabled();
+  }
+
+  // 达到上限后把未选中的角色置灰（仍可点击，点击给出提示）
+  function refreshDisabled() {
+    var list = state.nodes.list;
+    if (!list || !list.children) return;
+    var max = maxMembers();
+    var atMax = state.order.length >= max;
+    Array.prototype.forEach.call(list.children, function (row) {
+      if (!row || !row.classList) return;
+      var id = row.getAttribute('data-id') || '';
+      row.classList.toggle('disabled', atMax && !state.selected[id]);
+    });
   }
 
   function updateSummary() {
     var n = selectedIds().length;
+    var max = maxMembers();
     var count = state.nodes.count;
     if (count) {
-      count.textContent = '已选 ' + n + ' 人' + (n < 2 ? '（至少 2 人）' : '');
+      var hint = n < 2 ? '（至少 2 人）' : (n >= max ? '（已达上限 ' + max + ' 人）' : '');
+      count.textContent = '已选 ' + n + ' 人' + hint;
       count.classList.toggle('group-count-warn', n < 2);
     }
     var btn = state.nodes.submit;
     if (btn) {
-      var ok = n >= 2 && String(state.nodes.nameInput ? state.nodes.nameInput.value : '').trim() !== '';
+      var ok = n >= 2 && n <= max && String(state.nodes.nameInput ? state.nodes.nameInput.value : '').trim() !== '';
       if (ok) btn.removeAttribute('disabled');
       else btn.setAttribute('disabled', 'disabled');
     }
@@ -279,6 +305,7 @@
     var frag = ui.frag();
     list.forEach(function (c) { frag.appendChild(memberRow(c)); });
     state.nodes.list.appendChild(frag);
+    refreshDisabled();
   }
 
   function typeText(c) { return c && c.type === 'assistant' ? '助手' : '陪聊'; }
@@ -286,7 +313,8 @@
   function memberRow(c) {
     var ui = UI();
     var on = !!state.selected[c.id];
-    var row = el('div', { class: 'cell group-member-item' + (on ? ' selected' : ''), dataset: { id: c.id } });
+    var atMax = !on && state.order.length >= maxMembers();
+    var row = el('div', { class: 'cell group-member-item' + (on ? ' selected' : '') + (atMax ? ' disabled' : ''), dataset: { id: c.id } });
     row.appendChild(ui.avatar(c.name || '角色', c.avatar, 'md'));
 
     var title = el('div', { class: 'title group-member-name' },
@@ -337,6 +365,10 @@
     }
     if (ids.length < 2) {
       toast('至少选择 2 位成员', 'error');
+      return;
+    }
+    if (ids.length > maxMembers()) {
+      toast('群聊最多支持 ' + maxMembers() + ' 位成员', 'error');
       return;
     }
     var G = Group();

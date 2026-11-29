@@ -6,7 +6,9 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `ai-chat-app/build/AI-Chat-1.4.3.apk` | 签名后的安装包（可直接安装） |
+| `ai-chat-app/build/AI-Chat-10.03.1114.apk` | 签名后的安装包（当前版，可直接覆盖 10.02.1114 / 10.01.1114 / v1.5.0 升级）；已发布 GitHub Releases `v10.03.1114`（prerelease，资产同名）：https://github.com/CamFridge/ai-chat-app/releases/tag/v10.03.1114 |
+| `ai-chat-app/build/AI-Chat-10.02.1114.apk` | 上一版，已发布 GitHub Releases `v10.02.1114`（prerelease，资产同名）：https://github.com/CamFridge/ai-chat-app/releases/tag/v10.02.1114 |
+| `ai-chat-app/build/AI-Chat-10.01.1114.apk` | 更早版本，已发布 GitHub Releases `v10.01.1114`（prerelease）：https://github.com/CamFridge/ai-chat-app/releases/tag/v10.01.1114 |
 | `ai-chat-app/keystore/aichat-release.jks` | 签名密钥库（alias `aichat`；口令不随仓库提交，构建前通过环境变量 `AICHAT_KS_PASS` 提供） |
 | `ai-chat-app/scripts/build.ps1` | 一键构建脚本（aapt2 → javac → d8 → zipalign → apksigner） |
 | `ai-chat-app/android/` | 原生壳源码 + 前端资源（`assets/www`） |
@@ -18,16 +20,65 @@
 
 **APK 指纹（最终正式构建）**
 
-- 大小：418,344 bytes（0.39 MB）
-- SHA-256：`00BA86418E130B52F06093F6389EC93619CEA93C32B9F1236B8161A8E1118932`（同一份源码重建后因 zip 内文件时间戳不同，SHA-256 会变化；字节数与证书不变。上一版 1.3.5 构建为 `1A0FBFD5…2F4109`）
-- 包名：`com.aichat.client`；版本：`1.4.3（versionCode 16）`
+- 文件：`build/AI-Chat-10.03.1114.apk`
+- 下载：https://github.com/CamFridge/ai-chat-app/releases/download/v10.03.1114/AI-Chat-10.03.1114.apk
+- 大小：447,089 bytes（0.43 MB）
+- SHA-256：`5A9C5BF89C048750ABD4A71CCC2B258CC8B6E455190C4A0D75B95D8C1DF313F3`（同一份源码重建后因 zip 内文件时间戳不同，SHA-256 会变化；字节数与证书不变。上一版 10.02.1114 为 `ABF956C2…216F`、447,089 B）
+- 包名：`com.aichat.client`；版本：`10.03.1114（versionCode 1003114）`
+- 版本号规则：`1`=α 测试、`0`=第 0 个大版本、`03`=第 3 个小版本、`1114`=发布日期 11-14；`versionCode` 取数字串去点（1003114），须大于上一版 1002114
 - minSdk 26（Android 8.0）/ targetSdk 34 / compileSdk 34
-- 签名：APK Signature Scheme v2 + v3（minSdk 26 下 v1/JAR 签名非必需），`zipalign` 4 字节对齐校验通过
+- 签名：APK Signature Scheme v1 + v2 + v3 三种方案均已写入（`META-INF/AICHAT.SF/.RSA`、APK Signing Block v2/v3）；`apksigner verify --min-sdk-version 21` 复验三者全为 true，默认 `apksigner verify` 因 APK minSdk 26 只做 v2/v3 校验，显示 v1=false 属「未校验/不适用」而非签名缺失；`zipalign` 4 字节对齐校验通过
 - 证书：`CN=AI Chat, OU=Mobile, O=AiChat, L=Shenzhen, ST=Guangdong, C=CN`
 - 证书 SHA-256：`F4AAA0A8AC71DCA67AD95F290F106A44C12D694F8477305FB213828AB92D2590`
 - 发布版未开启 `android:debuggable`，WebView 调试端口只在调试构建中打开
 
-> 本版（1.4.3）继续使用同一签名密钥库（证书 SHA-256 不变），versionCode 升到 16；如果手机上装过旧版本，可直接覆盖升级（无需卸载）。v1.3.0 新增：自定义聊天外观（微信 / iMessage / QQ 三种气泡样式、聊天背景图、我的头像）、角色性别、每个角色单独开关上帝模式、角色图片库独立入口（可从角色列表打开）、聊天存档 / 读档 / 以存档开新对话；并修复世界观选择页滚动与点击卡顿、图片库「添加图片」按钮被 toast 遮挡点不动、弹窗/操作菜单不可见、连续操作时 toast 叠成一列等问题。
+> 本版（10.03.1114）继续使用同一签名密钥库（证书 SHA-256 不变），versionCode 升到 1003114；手机上装过任意历史版本（versionCode ≤ 1002114）的可直接覆盖升级（无需卸载）。本版只做一处原生改动：**取消 FLAG_SECURE，恢复截屏/录屏**（详见 §1.20），前端资源未改。
+
+### 1.20 本版更新（α测试 10.03.1114 · 2026-11-14 允许截屏 · 已发布 prerelease）
+
+> 需求：用户要求 App 允许截屏。10.02.1114 及之前的版本按 v1.5.0 审查批次 SEC-05 给窗口加了 `FLAG_SECURE`，导致系统截屏/录屏/最近任务缩略图为全黑。
+
+- **改动**：`android/src/com/aichat/client/MainActivity.java:81-82` 删除 `getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE)`（原 SEC-05 的注释一并替换为「10.03.1114：按用户要求取消 SEC-05 的 FLAG_SECURE」）。全工程 grep 确认无其它 `FLAG_SECURE` 调用点。
+- **副作用（已知）**：截屏/录屏/最近任务预览会显示聊天内容与 API 配置页的明文 Key；如后续需要「日常允许、Key 页禁止」，需在 API 编辑页动态调 `setFlags/clearFlags`（本版未做）。
+- **版本号**：`android/AndroidManifest.xml` versionCode `1002114` → `1003114`，versionName `10.02.1114` → `10.03.1114`。
+- **验证**：`scripts/build.ps1 -Clean` 构建通过（JDK 17），产物 447,089 B，`aapt2 dump badging` = versionCode 1003114 / versionName 10.03.1114 / minSdk 26 / targetSdk 34、无 `debuggable`；`apksigner verify --min-sdk-version 21` v1+v2+v3 全 true、证书 SHA-256 不变；`zipalign -c 4` 通过；`classes.dex` 54,468 → 54,444 B（确认改动已入包）；APK 内 `assets/www` 与 10.02.1114 相同（本版未改前端）。**真机截屏实测未做**（构建时设备已断开，`adb devices` 为空）。
+
+
+### 1.19 本版更新（α测试 10.02.1114 · 2026-11-14 真机 API 接入修复版 · 已发布 prerelease）
+
+> 现场：10.01.1114 装到真机（Android 9，系统 WebView `Chrome/70.0.3538.110`）后，**主界面能进，但发消息 / 测试连接一律失败**；API 地址是 https，电脑上用同一 Key `curl https://api.deepseek.com/v1/models` 返回 200，排除端点与 Key 问题。
+
+- **根因（原生桥线程违规）**：`android/src/com/aichat/client/Bridge.java:69` 在 JavaBridge 线程里调用 `webView.getUrl()` 做「调用来源校验」（v1.5.0 P1-14 引入）；Android 9 / WebView 70 对该方法强制线程检查，直接抛
+  `java.lang.RuntimeException: java.lang.Throwable: A WebView method was called on thread 'JavaBridge'. All WebView methods must be called on the same thread.`
+  经 `android.webkit.WebView.checkThread` → `WebView.getUrl` → `Bridge.dispatch(Bridge.java:69)`，`Bridge.call` 的 catch 记 `bridge dispatch failed: <method>` 后走 `deliverError(id,"unknown",…)`，**所有桥调用**（`app.info` / `notify.*` / `secure.has` / `net.test`）都在这一行挂掉，所以 API 测试与聊天请求必然失败。真机 logcat 里能连续看到 `bridge dispatch failed: notify.schedule / notify.cancel / secure.has / app.info`。
+- **修复**：`MainActivity` 新增 `private volatile String pageUrl`（初值 `https://app.local/index.html`），在 `WebViewClient.onPageStarted` / `onPageFinished`（UI 线程）里更新，提供 `String currentPageUrl()`；`Bridge.dispatch` 改为读 `activity.currentPageUrl()`，桥线程内不再调用任何 WebView 方法（其余 WebView 调用 `webView.evaluateJavascript` 均已在 `webView.post(...)` 里回到 UI 线程）。
+- **版本号**：`android/AndroidManifest.xml` versionCode `1001114` → `1002114`，versionName `10.01.1114` → `10.02.1114`。
+- **验证**：`adb install -r` 覆盖安装成功（versionCode 1002114，lastUpdateTime 2026-11-14 22:55:17，签名证书不变）；覆盖安装后用户真机点「测试连接」**成功**，日志不再出现 `bridge dispatch failed`；`javac` 编译通过；APK 重新校验：`aapt2 dump badging` = versionCode 1002114 / versionName 10.02.1114 / minSdk 26 / targetSdk 34、无 `debuggable`；`apksigner` v1+v2+v3（`--min-sdk-version 21` 复验三者全 true）、证书 SHA-256 不变；`zipalign -c 4` 通过；APK 内 `assets/www` 54 个文件与源码逐一 SHA-256 一致（本版未改前端资源）；相比 10.01.1114 的 `classes.dex` 由 54,128 B 变为 54,468 B（确认修复已打进包）。
+- **已知限制**：本机 Android 模拟器仍无法启动（qemu 挂起），因此原生侧改动没有 JVM/仪器化单测兜底，以真机 logcat + 实际调用为准。
+
+
+### 1.18 本版更新（α测试 10.01.1114 · 2026-11-14 UI 修正版 · 已发布 prerelease）
+
+> 承接 v1.5.0「批次0 气泡铺满整列」的用户反馈：气泡不该拉满整列；同时设置/选择弹层的选项按钮需要铺满一整格。
+
+- **气泡按内容收缩**：`android/assets/www/css/pages-chat.css:1476-1486` 整块替换——`.msg-body` 由 `flex:1 1 auto` 改 `flex:0 1 auto`，`.msg-bubble` 由 `width:100%` 改 `width:auto;max-width:100%`；iMessage 皮肤上限保持 100%、`.attach-only` 保持内容宽度、`.no-flex-gap` 兜底规则同步保留。短消息按内容收缩，长文本到「头像 32px + 间距 8px = 40px」留白上限后换行。
+- **弹层选项按钮铺满整格**：`android/assets/www/css/base.css:720-732` 给 `.sheet-item` 增加 `width:100%` 与 `text-align:left`。根因：`UI.sheet` 生成的 `.sheet-item` 是 `<button>`，Chrome/WebView 里表单元件即使 `display:flex` 也按内容收缩（修复前实测宽 64~188px），导致整行右侧空白点不到、分隔线只有文字宽；选中勾号（`.side`）因 `.grow` 已有 `flex:1` 自动靠行尾。
+- **验证**：54 个前端 JS `node --check` 0 失败；无头 Chrome 390×844 与 320×700 实测（默认皮肤短气泡 54px / 长气泡 326・256px 上限 / 用户窗口右缘 338・268；iMessage 短 54 / 长 366；QQ 同默认；`.sheet-item` 全部 `x=0/w=390`、左对齐、点行最右缘可选中）；`scripts/e2e-layout.js` 14/14、`scripts/e2e-chat.js` 全部通过；`scripts/probe-overlap.js` 相邻消息相交 / 气泡文字溢出 / 高度塌陷均为 0；APK 内 `assets/www` 54 个文件与源码逐一 SHA-256 一致（相对 1.5.0 APK 仅 `css/base.css`、`css/pages-chat.css` 两个文件变化）；`aapt2 dump badging` = versionCode 1001114 / versionName 10.01.1114 / minSdk 26 / targetSdk 34、无 `debuggable`；`zipalign -c 4` 通过；`apksigner` v1+v2+v3（`--min-sdk-version 21` 复验三者全 true，默认 verify 显示 v1=false 属未校验）、证书 SHA-256 不变（可覆盖升级）。真机/模拟器安装验证未完成（本机模拟器无法启动），以无头 Chrome E2E + 构建期校验为准。
+
+
+### 1.17 本版更新（v1.5.0 · 2026-11-14 审查问题修复版）
+
+> 对应 `docs/review-2026-11-14/` 全量审查（106 条）。修复按批次完成：批次0 气泡铺满 → 批次1 P0+数据安全链路 → 批次2 聊天稳定性 → 批次3 群聊与存档 → 批次4 安全默认值与构建 → 批次5 P2 清理。
+
+- **UI（批次0）**：聊天消息气泡铺满整列（默认 / QQ / iMessage 三皮肤，320×700 与 390×844 实测），帮助抽屉布局不受影响；纯图片气泡保持内容宽度。
+- **P0-1 备份往返**：导出/导入统一 v2 格式；导入白名单 `[1,2]`，v1 旧备份可导入；导入改为单事务原子替换，失败保留旧数据与旧 Key；导出走系统文件选择器（SAF）并由用户选位置，导出前明示「明文 JSON、含全部聊天、不含 API Key」，取消静默返回。
+- **P0-2 多模态附件**：发送前统一走 `API.toApiMessages`（图片 → `image_url` parts、文件 → 文本拼入 content），单请求图片总大小有上限；已知纯文本模型预检剥离图片，接口返回图片相关错误时自动以纯文本重试一次。
+- **Key 不出原生侧（P1-14）**：`net.*` 只传 `providerId`，由 Java 查 SecureStore 拼 `Authorization`；删除 JS 侧读取 Key 的桥；桥调用增加 `https://app.local/` 来源校验。
+- **HTTPS-only（P1-15）**：默认仅支持 https；明文 http 仅放行本机调试白名单（localhost/127.0.0.1/10.0.2.2），`network_security_config` 默认禁明文；`allowBackup=false`（P1-16）。
+- **聊天稳定性（批次2）**：删除/编辑流式消息防护、双流竞态（starting/sending 同步标记）、上下文 tail 截断、续写失败保留原文、主动消息只认显式 `send:true`、会话删除后不复活、QuotaExceeded 提示。
+- **群聊 / 存档（批次3）**：存档保留 `characterId/speakerName`（旧存档按正文兜底）、群聊存档可开新对话、群聊 8 人上限双层校验与两页禁用态；读档单事务原子。
+- **安全与 P2（批次4/5）**：FLAG_SECURE、通知锁屏隐私、外跳 scheme 白名单、CSP、日志脱敏、剪贴板提示、响应大小/行长度上限、重定向禁用、SSE 多行 data 拼接、DB 阻塞超时、页面构建超时、图片库 40MB / 存档 60·300 上限、搜索文案修正等。
+- **验证**：44 个前端 JS `node --check` 通过；6 个 Java `javac` 通过；7 套 E2E 全绿（e2e-v140 98/98、e2e-saves 14/14、e2e-chat 36/36 含 9 项稳定性、e2e-import 备份往返 26 项、onboarding/proactive/media 全过）；APK v1+v2+v3 签名校验通过，证书不变可覆盖升级。
 
 ### 1.16 本版更新（v1.4.3 · 老内核 WebView 气泡重叠 / 整页错位修复）
 
@@ -222,7 +273,7 @@
 
 ```powershell
 # USB 调试已开启时
-adb install -r ai-chat-app\build\AI-Chat-1.4.3.apk
+adb install -r ai-chat-app\build\AI-Chat-10.01.1114.apk
 
 # 或把 APK 传到手机，在文件管理器里点击安装（允许「安装未知来源应用」）
 ```
@@ -235,7 +286,7 @@ adb install -r ai-chat-app\build\AI-Chat-1.4.3.apk
 - **前端**：纯 HTML/CSS/vanilla JS，零第三方依赖，微信式 4 Tab + 二级页栈。
 - **网络**：全部经 Java 桥（`HttpURLConnection` + SSE 逐行解析），不走 WebView fetch，规避 CORS；流式输出通过 `window.__nativeEvent` 回传。
 - **Key 安全**：AndroidKeyStore（AES-256-GCM）加密后存 SharedPreferences；Key 不写 IndexedDB、不进入导出备份、不出现在气泡上下文中。
-- **数据**：IndexedDB（12 张表：providers/worldviews/characters/characterImages/personas/presets/sessions/messages/helpSessions/helpMessages/settings/saves）。角色图片以 data URI 存储（单张压缩后 ≤320px，单角色 ≤60 张），聊天附件随消息保存在 `messages.attachments`；聊天存档（v1.3.0）保存消息与配置快照到 `saves` 表。
+- **数据**：IndexedDB（15 张表：providers/worldviews/characters/characterImages/personas/presets/sessions/messages/helpSessions/helpMessages/settings/saves/lorebooks/loreEntries/groups）。角色图片以 data URI 存储（单张压缩后 ≤320px，单角色 ≤60 张、总量 ≤40MB），聊天附件随消息保存在 `messages.attachments`；聊天存档（v1.3.0）保存消息与配置快照到 `saves` 表。
 - **构建**：不依赖 Gradle，`scripts/build.ps1` 手工串 aapt2/javac/d8/zipalign/apksigner，结果确定、可离线复现。
 
 ## 4. 功能清单（对应需求 §十一 验收标准）
@@ -329,11 +380,12 @@ adb install -r ai-chat-app\build\AI-Chat-1.4.3.apk
 
 ## 6. 已知限制
 
+- **α测试 10.01.1114（以及 v1.5.0）的 APK 未做真机/模拟器安装验证**：本机 Android 模拟器（emulator 37.2.13 + AEHD）在 netsim 启动阶段崩溃（exit `0x40000015`），无法启动设备；本版以 7 套无头 Chrome E2E + `javac`/`node --check` + APK 签名/对齐/资产校验为准，真机行为待用户安装后反馈。
 - 浏览器/E2E 使用 mock 网络层验证交互与数据流；**真实第三方 API 服务（OpenAI/DeepSeek 等）未用真实 Key 做线上联调**，需要用户填入自己的 Key 后使用「测试连接」验证。原生桥（Key 加密存储、流式回复、系统返回键、状态栏、Toast）已在本版构建的 Android 13 模拟器上验证（见 5.1），其中网络请求同样走真实 Java 桥与真实 SSE 解析（对本地 mock SSE 服务）。
 - 图片选择（头像 / 角色图片库 / 聊天附件）走 Android 系统选择器（`ui.pickImage` / `file.import`），浏览器 E2E 用测试钩子（`window.__AICHAT_MOCK_IMAGE__` / `__AICHAT_MOCK_FILE__`）覆盖了「选到图之后」的全部逻辑，**原生系统选择器的真实点击未做自动化**；真机上首次使用需授权访问相册/文件。
 - 图片以 base64 存储，单角色 60 张、聊天附件随消息保存，会占用应用私有存储；导入备份不包含图片库与聊天附件（仅含数据表字段，图片随表导出，体积会变大，谨慎使用）。
-- 参考图/多模态发送依赖所选 API 支持图片输入（`image_url`）；不支持时模型可能只看到文本占位提示。
-- 签名只输出 v2/v3 方案（minSdk 26 下现代设备可正常安装）；如需兼容 Android 7 以下需降低 minSdk 并让 apksigner 生成 v1 签名。
+- 参考图/多模态发送依赖所选 API 支持图片输入（`image_url`）；已知纯文本模型会先预检降级为文本发送，接口返回图片相关错误时也会自动以纯文本重试一次并提示。
+- 签名同时输出 v1/v2/v3 方案（minSdk 26 设备校验 v2/v3，v1 保留兼容 Android 6 及更旧设备/部分加固环境）；`apksigner verify --min-sdk-version 21` 可看到三种方案全为 true。
 - 聊天页未实现「右滑打开角色抽屉」手势（避免与系统返回手势冲突），入口在角色名/顶部菜单。
 - 「生成中」为内存态标记，进程被杀后由列表加载时纠正。
 - 引导助手在未配置引导 API 时使用静态 FAQ 兜底；「怎么走」的 AI 解析结果依赖模型输出 JSON，解析失败会降级为原文展示。
@@ -342,17 +394,18 @@ adb install -r ai-chat-app\build\AI-Chat-1.4.3.apk
 
 ```powershell
 cd ai-chat-app
+$env:AICHAT_KS_PASS = '<签名口令>'   # 仅环境变量，不写入仓库/命令行/日志
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Clean
 ```
 
-要求：JDK 17+、`tools/android-sdk`（build-tools 34.0.0 + platform android-34，可用 `scripts/setup-sdk.ps1` 安装）。密钥库已存在则复用，不会覆盖。输出 `build/AI-Chat-1.3.0.apk`。
+要求：JDK 17+、`tools/android-sdk`（build-tools 34.0.0 + platform android-34，可用 `scripts/setup-sdk.ps1` 安装）。版本号唯一来源是 `android/AndroidManifest.xml`，脚本自动解析并生成输出名；密钥库缺失时脚本会直接报错（仅显式 `-BootstrapKeystore` 才生成新证书，会改变签名）；签名口令只从 `AICHAT_KS_PASS` 环境变量读取，签名后自动执行 `apksigner verify` 与 `zipalign -c` 校验。输出 `build/AI-Chat-<Manifest 版本>.apk`（本版即 `build/AI-Chat-10.01.1114.apk`）。
 
 调试构建（开启 `android:debuggable` 与 WebView DevTools，便于 `scripts/device-e2e.js` 联调）：
 
 ```powershell
 pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -DebugMode
-# 输出 build/AI-Chat-1.4.3-debug.apk
-adb install -r build\AI-Chat-1.4.0-debug.apk
+# 输出 build/AI-Chat-10.01.1114-debug.apk
+adb install -r build\AI-Chat-10.01.1114-debug.apk
 adb forward tcp:9333 localabstract:webview_devtools_remote_<app pid>
 node scripts\device-e2e.js 9333
 ```

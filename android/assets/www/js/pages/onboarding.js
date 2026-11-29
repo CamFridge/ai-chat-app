@@ -464,16 +464,29 @@
 
         footer.appendChild(prevBtn());
         footer.appendChild(
-          nextBtn('下一步', function () {
+          nextBtn('下一步', async function () {
             var url = String(state.baseUrl || '').trim();
             if (!url) {
               toast('请填写 Base URL');
               if (baseField.input.focus) baseField.input.focus();
               return;
             }
-            if (!/^https?:\/\//i.test(url)) {
-              toast('Base URL 需以 http:// 或 https:// 开头');
+            var vUrl = App.API.validateBaseUrl(url);
+            if (!vUrl.ok) {
+              toast(vUrl.error);
               return;
+            }
+            if (vUrl.insecure) {
+              var goOn = await UI.confirm({
+                title: '明文传输风险',
+                message: vUrl.warning + '\n\n仍要使用这个地址吗？',
+                okText: '仍然使用',
+                cancelText: '改用 HTTPS'
+              });
+              if (!goOn) {
+                toast('请改用 https:// 地址');
+                return;
+              }
             }
             state.baseUrl = url;
             if (!String(state.name || '').trim()) {
@@ -686,6 +699,16 @@
           return;
         }
 
+        var vUrl = App.API.validateBaseUrl(String(state.baseUrl || '').trim());
+        if (!vUrl.ok) {
+          state.testing = false;
+          state.tested = true;
+          state.testOk = false;
+          state.testError = { code: 'insecure', message: vUrl.error };
+          render();
+          return;
+        }
+
         state.testing = true;
         state.tested = false;
         state.testOk = false;
@@ -709,7 +732,7 @@
           } else {
             res = await App.Bridge.call('net.test', {
               baseUrl: provider.baseUrl,
-              apiKey: String(state.apiKey || ''),
+              providerId: state.id,
               timeoutMs: 20000
             });
           }

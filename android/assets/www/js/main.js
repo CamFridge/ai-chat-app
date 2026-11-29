@@ -126,8 +126,18 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  // P1-19：尽量申请持久化存储，避免系统在空间紧张时清掉 IndexedDB 里的聊天记录。
+  function requestPersistentStorage() {
+    try {
+      if (navigator.storage && typeof navigator.storage.persist === 'function') {
+        navigator.storage.persist().catch(function () { /* 不支持或被拒绝时忽略 */ });
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
   function start() {
     probeFlexGap();
+    requestPersistentStorage();
     App.Router.init();
     syncStatusBar();
     try { initViewportSync(); } catch (e) { /* 忽略 */ }

@@ -387,6 +387,27 @@
     return total;
   };
 
+  // P1-8（C04）：单条消息超出预算时按「头 + 尾」截断，避免最后一条用户消息
+  // 因过长被整条丢弃或让上游 400。返回 null 表示无需截断。
+  K.truncateTextForBudget = function (text, maxTokens) {
+    var s = String(text || '');
+    if (!s) return null;
+    maxTokens = Math.max(80, Number(maxTokens) || 0);
+    if (U.estimateTokens(s) <= maxTokens) return null;
+    var totalChars = Math.max(60, Math.floor(maxTokens * 0.85));
+    var out = '';
+    for (var guard = 0; guard < 24; guard++) {
+      var headChars = Math.floor(totalChars * 0.6);
+      var tailChars = Math.max(0, totalChars - headChars);
+      var omitted = Math.max(0, s.length - headChars - tailChars);
+      out = s.slice(0, headChars) + '\n…（中间省略 ' + omitted + ' 字）…\n' + (tailChars ? s.slice(s.length - tailChars) : '');
+      if (U.estimateTokens(out) <= maxTokens) return out;
+      totalChars = Math.floor(totalChars * 0.82);
+      if (totalChars < 60) break;
+    }
+    return out || null;
+  };
+
   // 上下文裁剪：system 永不丢；保留最近一轮完整；超出预算从最旧丢
   K.buildContext = function (opts) {
     opts = opts || {};
@@ -402,6 +423,8 @@
       if (!m) return false;
       if (m.role !== 'user' && m.role !== 'assistant') return false;
       if (m.status === 'error') return false;
+      // 数据-15：用户删除/隐藏的消息（isActive === false）不应再进上下文
+      if (m.isActive === false) return false;
       var hasAttach = Array.isArray(m.attachments) && m.attachments.length > 0;
       return String(m.content || '').trim() !== '' || hasAttach;
     });
@@ -414,6 +437,26 @@
     var tail = lastUser >= 0 ? list.slice(lastUser) : [];
     var used = 0;
     tail.forEach(function (m) { used += K.estimateMessageTokens(m); });
+    // P1-8（C04）：tail 里可能有单条就超预算的长消息（长文/URL），
+    // 按「头+尾」截断到剩余预算内，而不是让整轮请求超限。
+    var truncated = 0;
+    if (tail.length && used > left) {
+      for (var ti = 0; ti < tail.length && used > left; ti++) {
+        var tm = tail[ti];
+        var attTokens = K.estimateMessageTokens(tm) - U.estimateTokens(tm.content) - 4;
+        var others = used - K.estimateMessageTokens(tm);
+        var avail = Math.max(160, left - others - Math.max(0, attTokens));
+        var cut = K.truncateTextForBudget(tm.content, avail);
+        if (!cut) continue;
+        var copy = {};
+        Object.keys(tm).forEach(function (k) { copy[k] = tm[k]; });
+        copy.content = cut;
+        tail[ti] = copy;
+        used = 0;
+        tail.forEach(function (x) { used += K.estimateMessageTokens(x); });
+        truncated++;
+      }
+    }
     var head = [];
     var start = lastUser >= 0 ? lastUser - 1 : list.length - 1;
     for (var j = start; j >= 0; j--) {
@@ -423,8 +466,13 @@
       used += t;
     }
     var picked = head.concat(tail);
-    // 保持对话从用户消息开始（裁掉头部孤立的 assistant，避免上游模型困惑）
-    while (picked.length && picked[0].role === 'assistant') picked.shift();
+    // 保持对话从用户消息开始（裁掉头部孤立的 assistant，避免上游模型困惑）；
+    // C18：首条 assistant（角色开场白）属于会话内容，保留它，避免被裁后开场白丢失。
+    var keepOpening = picked.length > 0 && list.length > 0 && picked[0] === list[0] && picked[0].role === 'assistant';
+    while (picked.length && picked[0].role === 'assistant') {
+      if (keepOpening && picked[0] === list[0]) break;
+      picked.shift();
+    }
     var messages = [];
     if (sys) messages.push({ role: 'system', content: sys });
     picked.forEach(function (m) {
@@ -436,7 +484,8 @@
       messages: messages,
       usedTokens: used + sysTokens,
       systemTokens: sysTokens,
-      dropped: list.length - picked.length
+      dropped: list.length - picked.length,
+      truncated: truncated
     };
   };
 
@@ -528,7 +577,7 @@
 
       var searchInput = App.UI.el('input', {
         class: 'chat-search-input',
-        attrs: { type: 'search', placeholder: '搜索会话 / 角色名 / 消息', 'aria-label': '搜索会话' }
+        attrs: { type: 'search', placeholder: '搜索会话 / 角色名', 'aria-label': '搜索会话' }
       });
       var searchBar = App.UI.el('div', { class: 'search-bar chat-search' },
         App.UI.el('span', { class: 'search-icon', html: K.iconHtml('search') }),
@@ -697,7 +746,7 @@
           return;
         }
         if (!rows.length) {
-          renderEmpty({ icon: 'search', title: '没有找到匹配的会话', desc: '换个关键词试试，搜索会匹配角色名与消息内容。' });
+          renderEmpty({ icon: 'search', title: '没有找到匹配的会话', desc: '换个关键词试试，搜索会匹配会话名与角色名。' });
           return;
         }
         bodyEl.appendChild(scrollEl);
@@ -1276,7 +1325,7 @@
       document.addEventListener('aichat:session-updated', onSessionUpdated);
 
       /* ---------- 页面被重新展示时刷新（新建会话/聊完返回/角色变更） ---------- */
-      App.Router.onChange(function (cur) {
+      var offRoute = App.Router.onChange(function (cur) {
         if (state.destroyed) return;
         if (!root.isConnected) return;
         if (!cur || !cur.entry || cur.entry.el !== root) return;
@@ -1287,6 +1336,8 @@
         state.destroyed = true;
         clearTimeout(pressTimer);
         document.removeEventListener('aichat:session-updated', onSessionUpdated);
+        // C15：注销路由监听，避免页面销毁后回调累积（长期运行内存/重复刷新）
+        try { if (typeof offRoute === 'function') offRoute(); } catch (e) { /* 忽略 */ }
       });
 
       return load();

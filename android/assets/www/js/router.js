@@ -252,7 +252,7 @@
       stack.push(entry);
       showPage(entry, cur ? 'fade' : null);
       setBusy();
-      buildInto(entry).then(function () {
+      guardBuild(buildInto(entry)).then(function () {
         syncChrome();
         App.DB.settings.set('last_tab', name).catch(function () {});
         setFree();
@@ -284,7 +284,7 @@
     var old = current();
     if (opts.root) {
       while (stack.length) destroyEntry(stack.pop());
-      tabEntries = Object.create(null);
+      destroyCachedTabs();
     }
     stack.push(entry);
     els.root.appendChild(entry.el);
@@ -297,10 +297,9 @@
     }
     syncChrome();
     setBusy();
-    return buildInto(entry).then(function () {
+    return guardBuild(buildInto(entry)).then(function () {
       syncChrome();
       notify();
-      setFree();
       return entry.page;
     });
   };
@@ -393,6 +392,34 @@
   function setBusy() { busy = true; }
   function setFree() { busy = false; }
 
+  // 数据-12：页面构建必须有超时与失败兜底，否则 busy 永远为 true，整页卡死无法再导航
+  function guardBuild(p) {
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      setFree();
+      try {
+        if (window.App && App.UI && App.UI.toast) App.UI.toast('页面加载超时，请重试', 'error');
+      } catch (e) {}
+    }, 15000);
+    return p.then(function (v) {
+      if (!settled) { settled = true; clearTimeout(timer); setFree(); }
+      return v;
+    }, function (err) {
+      if (!settled) { settled = true; clearTimeout(timer); setFree(); }
+      try {
+        if (window.App && App.UI && App.UI.toast) App.UI.toast('页面加载失败：' + ((err && err.message) || err), 'error');
+      } catch (e) {}
+      throw err;
+    });
+  }
+
+  function destroyCachedTabs() {
+    Object.keys(tabEntries).forEach(function (k) { try { destroyEntry(tabEntries[k]); } catch (e) {} });
+    tabEntries = Object.create(null);
+  }
+
   R.init = function () {
     if (inited) return R;
     inited = true;
@@ -409,7 +436,7 @@
 
   R.resetForOnboarding = function () {
     while (stack.length) destroyEntry(stack.pop());
-    tabEntries = Object.create(null);
+    destroyCachedTabs();
     els.root.innerHTML = '';
     syncChrome();
   };

@@ -14,6 +14,7 @@
  * 附加（页面/列表复用的小工具，不属于契约，但行为稳定）：
  *   Group.groupOf(session) / Group.rename(session, name) / Group.dissolve(session)
  *   Group.MIN_MEMBERS
+ *   Group.MAX_MEMBERS
  *
  * 依赖：App.Util / App.DB 必须已加载；App.ChatKit / App.API / App.Persona / App.UI 一律懒引用，
  * 缺失时降级（本文件在 index.html 中早于 pages/chat-list.js 加载，不能顶层取 App.ChatKit）。
@@ -24,6 +25,7 @@
   var G = App.Group = App.Group || {};
 
   G.MIN_MEMBERS = 2;
+  G.MAX_MEMBERS = 8; // P1-13（V14-03）：需求「2~8 角色」，创建/添加成员两层校验，页面同步禁用态
 
   /* =============================== 基础小工具 =============================== */
 
@@ -489,6 +491,13 @@
     ];
   }
 
+  // V14-09：判断发言人失败时不再完全静默，交给调用方做轻提示（不阻断聊天）
+  function notifyFallback(opts) {
+    try {
+      if (opts && typeof opts.onFallback === 'function') opts.onFallback();
+    } catch (e) { /* 忽略提示异常 */ }
+  }
+
   G.decideSpeaker = function (opts) {
     opts = opts || {};
     var members = normMembers(opts.members);
@@ -509,25 +518,27 @@
       var ready = null;
       try { ready = typeof A.checkProviderReady === 'function' ? A.checkProviderReady(provider) : null; } catch (e) { ready = null; }
       return Promise.resolve(ready).then(function (r) {
-        if (r && r.ok === false) return fallback;
+        if (r && r.ok === false) { notifyFallback(opts); return fallback; }
         return A.chatOnce({
           provider: provider,
           model: str(opts.model).trim(),
           messages: messages,
           params: { temperature: 0.2, top_p: 0.9, max_tokens: 120 },
-          timeoutMs: Number(opts.timeoutMs) || 12000
+          // V14-09：缩短判断发言人的超时，避免群聊首字延迟 12~15s
+          timeoutMs: Number(opts.timeoutMs) || 8000
         }).then(function (res) {
-          if (!res || !res.ok) return fallback;
+          if (!res || !res.ok) { notifyFallback(opts); return fallback; }
           var picked = pickSpeaker(decodeSpeaker(res.text), members) || pickSpeakerFromText(res.text, members);
           return picked || fallback;
         });
       });
     });
 
-    return withTimeout(task, Number(opts.timeoutMs) || 15000, fallback).then(function (spk) {
-      if (!spk || !spk.characterId) return fallback;
+    return withTimeout(task, Number(opts.timeoutMs) || 10000, fallback).then(function (spk) {
+      if (!spk || !spk.characterId) { notifyFallback(opts); return fallback; }
       return spk;
     }).catch(function () {
+      notifyFallback(opts);
       return fallback;
     });
   };
@@ -556,7 +567,7 @@
     var m = /^\s*(?:【([^】\n]{1,40})】|\[([^\]\n]{1,40})\])\s*([\s\S]*)$/.exec(raw);
     if (!m) return { characterId: fb.characterId, name: fb.name, content: raw.trim() };
 
-    var name = str(m[1] || m[2] || '').trim();
+    var name = str(m[1] || m[2] || '').trim().replace(/^[:：\s]+|[:：\s]+$/g, '');
     var body = str(m[3] || '').replace(/^[ \t]*\r?\n/, '').trim();
     var hit = findByName(list, name);
     if (!hit) return { characterId: fb.characterId, name: fb.name, content: raw.trim() };
@@ -649,6 +660,7 @@
     if (!name) return Promise.reject(new Error('请填写群聊名称'));
     var ids = uniqueIds(opts.characterIds);
     if (ids.length < G.MIN_MEMBERS) return Promise.reject(new Error('群聊至少需要 ' + G.MIN_MEMBERS + ' 位成员'));
+    if (ids.length > G.MAX_MEMBERS) return Promise.reject(new Error('群聊最多支持 ' + G.MAX_MEMBERS + ' 位成员'));
 
     return validateCharacters(ids).then(function (validIds) {
       if (validIds.length < G.MIN_MEMBERS) {
@@ -725,6 +737,9 @@
     return memberIdsOf(s).then(function (ids) {
       var merged = uniqueIds(ids.concat(add));
       if (merged.length === ids.length) return s; // 全都已经在群里
+      if (merged.length > G.MAX_MEMBERS) {
+        return Promise.reject(new Error('群聊最多支持 ' + G.MAX_MEMBERS + ' 位成员，无法继续添加'));
+      }
       return validateCharacters(merged).then(function (validIds) {
         if (validIds.length < G.MIN_MEMBERS) throw new Error('群聊至少需要 ' + G.MIN_MEMBERS + ' 位成员');
         var next = s;

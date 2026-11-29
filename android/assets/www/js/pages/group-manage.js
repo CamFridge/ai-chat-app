@@ -30,6 +30,16 @@
 
   var MIN = 2;
 
+  // P1-13（V14-03）：群聊最多 8 位成员
+  function maxMembers() {
+    var G = Group();
+    return Number(G && G.MAX_MEMBERS) || 8;
+  }
+
+  function remainingSlots() {
+    return Math.max(0, maxMembers() - state.members.length);
+  }
+
   var state = {
     root: null,
     page: null,
@@ -77,7 +87,8 @@
         state.group = arr[0] || null;
         setMembers(arr[1]);
         state.chars = (Array.isArray(arr[2]) ? arr[2] : []).filter(function (c) {
-          return c && c.id && !c.hidden;
+          // V14-16：与新建群聊页保持同一筛选口径（隐藏角色不进入候选）
+          return c && c.id && !c.hidden && !c.hideFromList;
         });
         state.loading = false;
         render();
@@ -379,6 +390,10 @@
       toast('没有可添加的角色了，先去创建更多角色吧');
       return;
     }
+    if (remainingSlots() <= 0) {
+      toast('群成员最多 ' + maxMembers() + ' 人，已达上限', 'error');
+      return;
+    }
 
     var picked = {};
     var order = [];
@@ -394,7 +409,20 @@
 
     function updateCount() {
       var n = order.length;
-      countEl.textContent = n ? ('已选 ' + n + ' 位成员') : '单选或多选都可以，添加后立即生效。';
+      var left = remainingSlots() - n;
+      if (!n) countEl.textContent = '单选或多选都可以，添加后立即生效。';
+      else if (left <= 0) countEl.textContent = '已选 ' + n + ' 位成员（本次已达上限）';
+      else countEl.textContent = '已选 ' + n + ' 位成员（还能添加 ' + left + ' 位）';
+    }
+
+    // 本次已选满时把未选中的角色置灰（仍可点击，点击给出提示）
+    function refreshDisabled() {
+      var limited = order.length >= remainingSlots();
+      Array.prototype.forEach.call(listWrap.children || [], function (row) {
+        if (!row || !row.classList) return;
+        var id = row.getAttribute('data-id') || '';
+        row.classList.toggle('disabled', limited && !picked[id]);
+      });
     }
 
     function hayOf(c) {
@@ -404,7 +432,8 @@
 
     function rowOf(c) {
       var on = !!picked[c.id];
-      var row = el('div', { class: 'cell group-picker-item' + (on ? ' selected' : ''), dataset: { id: c.id } });
+      var limited = !on && order.length >= remainingSlots();
+      var row = el('div', { class: 'cell group-picker-item' + (on ? ' selected' : '') + (limited ? ' disabled' : ''), dataset: { id: c.id } });
       row.appendChild(ui.avatar(c.name || '角色', c.avatar, 'sm'));
       row.appendChild(el('div', { class: 'main' },
         el('div', { class: 'title group-picker-name ellipsis', text: c.name || '未命名角色' }),
@@ -422,6 +451,10 @@
           var at = order.indexOf(c.id);
           if (at >= 0) order.splice(at, 1);
         } else {
+          if (order.length >= remainingSlots()) {
+            toast('群成员最多 ' + maxMembers() + ' 人，已达上限', 'error');
+            return;
+          }
           picked[c.id] = true;
           order.push(c.id);
         }
@@ -430,6 +463,7 @@
         check.classList.toggle('on', now);
         check.innerHTML = now ? ui.icon('check') : '';
         updateCount();
+        refreshDisabled();
       });
       return row;
     }
@@ -449,6 +483,7 @@
       var frag = ui.frag();
       list.forEach(function (c) { frag.appendChild(rowOf(c)); });
       listWrap.appendChild(frag);
+      refreshDisabled();
     }
 
     var debounced = null;
@@ -478,6 +513,10 @@
           onClick: function (close) {
             var ids = pickedIds();
             if (!ids.length) { toast('请至少选择 1 位角色', 'error'); return; }
+            if (ids.length > remainingSlots()) {
+              toast('群成员最多 ' + maxMembers() + ' 人，本次最多还能添加 ' + remainingSlots() + ' 位', 'error');
+              return;
+            }
             close();
             doAdd(ids);
           }

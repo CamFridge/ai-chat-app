@@ -71,6 +71,9 @@
     parse: { title: '响应解析失败', hint: '服务端返回的不是预期的 JSON 格式，可能不是 OpenAI 兼容接口。' },
     nokey: { title: '缺少 API Key', hint: '请先在「API 管理」中为这个接口填写 Key。' },
     nobase: { title: '缺少接口地址', hint: '请先填写 Base URL，例如 https://api.openai.com/v1' },
+    nomodel: { title: '未选择模型', hint: '当前 API 没有可用模型：请点聊天页顶部模型名称，或到「API 管理」刷新模型列表后重试。' },
+    insecure: { title: '接口地址不安全', hint: '出于安全考虑只支持 HTTPS；明文 http:// 仅允许本机调试地址（localhost / 127.0.0.1 / 10.0.2.2）。' },
+    toolarge: { title: '响应内容过大', hint: '服务端返回的数据超过上限已被中断。可减少上下文长度，或换用更小的模型/关闭流式输出。' },
     unknown: { title: '未知错误', hint: '可点「这是什么意思？」让引导助手帮你排查，或检查 API 配置。' }
   };
 
@@ -87,13 +90,13 @@
     return { code: code, title: entry.title, hint: entry.hint, message: e.message };
   };
 
-  /* ---------------- Key 存取（经原生加密层） ---------------- */
-  API.keyFor = function (providerOrId) {
+  /* ---------------- Key 存取（P1-14/SEC-01：明文 Key 只留在原生安全存储，JS 只查询"是否已配置"） ---------------- */
+  API.hasKey = function (providerOrId) {
     var id = typeof providerOrId === 'string' ? providerOrId : (providerOrId && providerOrId.id);
-    if (!id) return Promise.resolve('');
-    return App.Bridge.call('secure.get', { key: 'key:' + id }).then(function (r) {
-      return (r && r.value) || '';
-    }).catch(function () { return ''; });
+    if (!id) return Promise.resolve(false);
+    return App.Bridge.call('secure.has', { key: 'key:' + id }).then(function (r) {
+      return !!(r && r.ok);
+    }).catch(function () { return false; });
   };
 
   API.setKey = function (providerId, key) {
@@ -106,22 +109,45 @@
     return App.Bridge.call('secure.del', { key: 'key:' + providerId });
   };
 
+  /* ---------------- 接口地址安全（P1-15/SEC-02：默认 https-only） ---------------- */
+  var LOCAL_HTTP_HOSTS = ['localhost', '127.0.0.1', '10.0.2.2'];
+
+  API.validateBaseUrl = function (url) {
+    var t = String(url || '').trim();
+    if (!t) return { ok: false, insecure: false, error: '缺少接口地址（Base URL）' };
+    if (!/^https?:\/\//i.test(t)) return { ok: false, insecure: false, error: '接口地址必须以 https:// 开头' };
+    if (t.toLowerCase().indexOf('https://') === 0) return { ok: true, insecure: false, warning: '' };
+    var host = '';
+    try { host = String(new URL(t.toLowerCase()).hostname || ''); } catch (e) { host = ''; }
+    var local = false;
+    for (var i = 0; i < LOCAL_HTTP_HOSTS.length; i++) {
+      if (host === LOCAL_HTTP_HOSTS[i]) local = true;
+    }
+    if (!local) {
+      return { ok: false, insecure: false, error: '出于安全考虑，只支持 HTTPS 接口；明文 http:// 仅允许本机调试地址（localhost / 127.0.0.1 / 10.0.2.2）' };
+    }
+    return { ok: true, insecure: true, warning: '该地址走明文 http://（仅本机/调试网络可用），API Key 会以明文传输，请确认可信后再使用。' };
+  };
+
   /* ---------------- 就绪检查 ---------------- */
   API.checkProviderReady = function (provider) {
     if (!provider) return Promise.resolve({ ok: false, reason: '还没有可用的 API，请先添加。' });
     var base = API.normalizeBaseUrl(provider.baseUrl);
     if (!base) return Promise.resolve({ ok: false, reason: '缺少接口地址（Base URL）' });
-    return API.keyFor(provider.id).then(function (key) {
-      if (!key) return { ok: false, reason: '缺少 API Key' };
+    var v = API.validateBaseUrl(base);
+    if (!v.ok) return Promise.resolve({ ok: false, reason: v.error });
+    return API.hasKey(provider.id).then(function (has) {
+      if (!has) return { ok: false, reason: '缺少 API Key' };
       return { ok: true, reason: '' };
     });
   };
 
+  // 只准备「非敏感」参数；Key 由原生侧按 providerId 查询，不进入 JS（P1-14）
   function prepare(provider) {
-    return API.keyFor(provider && provider.id).then(function (key) {
-      var base = API.normalizeBaseUrl(provider && provider.baseUrl);
-      var model = (provider && provider.defaultModel) || '';
-      return { baseUrl: base, apiKey: key, model: model };
+    return Promise.resolve({
+      baseUrl: API.normalizeBaseUrl(provider && provider.baseUrl),
+      providerId: (provider && provider.id) || '',
+      model: (provider && provider.defaultModel) || ''
     });
   }
 
@@ -131,11 +157,17 @@
     if (!provider) return Promise.resolve({ ok: false, models: [], error: { code: 'unknown', message: '未提供 API 配置' } });
     var base = API.normalizeBaseUrl(provider.baseUrl);
     if (!base) return Promise.resolve({ ok: false, models: [], error: { code: 'nobase', message: '缺少 Base URL' } });
-    return API.keyFor(provider.id).then(function (key) {
-      if (!key && !opts.allowNoKey) return { ok: false, models: [], error: { code: 'nokey', message: '缺少 API Key' } };
+    var v = API.validateBaseUrl(base);
+    if (!v.ok) return Promise.resolve({ ok: false, models: [], error: { code: 'insecure', message: v.error } });
+    return API.hasKey(provider.id).then(function (has) {
+      if (!has && !opts.allowNoKey) return { ok: false, models: [], error: { code: 'nokey', message: '缺少 API Key' } };
+      var t = opts.timeoutMs || 20000;
       return App.Bridge.call('net.test', {
-        baseUrl: base, apiKey: key, timeoutMs: opts.timeoutMs || 20000
-      }).then(function (r) {
+        baseUrl: base,
+        providerId: provider.id || '',
+        allowNoKey: !!opts.allowNoKey,
+        timeoutMs: t
+      }, { timeoutMs: t + 10000 }).then(function (r) {
         r = r || {};
         var models = Array.isArray(r.models) ? r.models : [];
         if (r.ok) return { ok: true, models: models, error: null };
@@ -148,7 +180,7 @@
 
   API.listModels = function (provider) {
     return prepare(provider).then(function (p) {
-      return App.Bridge.call('net.models', { baseUrl: p.baseUrl, apiKey: p.apiKey }).then(function (r) {
+      return App.Bridge.call('net.models', { baseUrl: p.baseUrl, providerId: p.providerId }).then(function (r) {
         r = r || {};
         return { ok: !!r.ok, models: Array.isArray(r.models) ? r.models : [], error: r.error ? normError(r.error) : null };
       });
@@ -159,18 +191,18 @@
   API.chatOnce = function (opts) {
     opts = opts || {};
     return prepare(opts.provider).then(function (p) {
-      if (!p.apiKey) return { ok: false, text: '', error: { code: 'nokey', message: '缺少 API Key' } };
       if (!p.baseUrl) return { ok: false, text: '', error: { code: 'nobase', message: '缺少 Base URL' } };
       var model = opts.model || p.model;
       if (!model) return { ok: false, text: '', error: { code: 'nomodel', message: '未指定模型' } };
+      var t = opts.timeoutMs || 120000;
       return App.Bridge.call('net.chat', {
         baseUrl: p.baseUrl,
-        apiKey: p.apiKey,
+        providerId: p.providerId,
         model: model,
         messages: opts.messages || [],
-        params: opts.params || {},
-        timeoutMs: opts.timeoutMs || 120000
-      }).then(function (r) {
+        params: API.paramsFor(p.baseUrl, opts.params),
+        timeoutMs: t
+      }, { timeoutMs: t + 10000 }).then(function (r) {
         r = r || {};
         if (r.ok) return { ok: true, text: String(r.text || ''), usage: normUsage(r.usage), error: null };
         return { ok: false, text: '', usage: null, error: normError(r.error) };
@@ -235,7 +267,6 @@
 
     prepare(opts.provider).then(function (p) {
       if (aborted) { fail({ code: 'cancel', message: '已取消' }); return; }
-      if (!p.apiKey) { fail({ code: 'nokey', message: '缺少 API Key' }); return; }
       if (!p.baseUrl) { fail({ code: 'nobase', message: '缺少 Base URL' }); return; }
       var model = opts.model || p.model;
       if (!model) { fail({ code: 'nomodel', message: '未指定模型' }); return; }
@@ -243,10 +274,10 @@
 
       inner = App.Bridge.stream({
         baseUrl: p.baseUrl,
-        apiKey: p.apiKey,
+        providerId: p.providerId,
         model: model,
         messages: opts.messages || [],
-        params: opts.params || {},
+        params: API.paramsFor(p.baseUrl, opts.params),
         timeoutMs: opts.timeoutMs || 180000
       }, function (ev) {
         if (!ev || aborted) return;
@@ -288,7 +319,8 @@
   API.toApiMessages = function (rows, opts) {
     opts = opts || {};
     var list = (rows || []).filter(function (m) { return m && (m.isActive !== false) && m.status !== 'error'; });
-    list.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
+    // 传 preserveOrder 时认为 rows 已按上下文顺序排好（如 K.buildContext 的输出）
+    if (!opts.preserveOrder) list.sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); });
     var msgs = list.map(function (m) {
       var c = '';
       if (m.variants && m.variants.length && typeof m.variantIndex === 'number' && m.variants[m.variantIndex]) {
@@ -312,6 +344,15 @@
           if (att.truncated) text += '\n（文件较长，以上为前 ' + String(att.text).length + ' 字）';
         }
       });
+      if (images.length && opts.textOnly) {
+        // 当前模型不支持图片输入：不发 image_url，改为文本说明（P0-2 降级）
+        text +=
+          (text ? '\n\n' : '') +
+          '（用户发送了 ' +
+          images.length +
+          ' 张图片，当前模型不支持图片输入，已省略图片内容）';
+        images = [];
+      }
       if (!images.length) return { role: role, content: text };
 
       var parts = [];
@@ -330,6 +371,96 @@
     return msgs;
   };
 
+  /* ---------------- 视觉能力与图片体积控制（P0-2） ---------------- */
+  // 已知的纯文本模型：预检时直接降级，避免用户误以为图片已发送。
+  // 未知模型默认按支持图片发送；若接口返回图片相关错误，chat.js 会自动重试纯文本。
+  var TEXT_ONLY_MODEL_RE = /(deepseek-chat|deepseek-reasoner|deepseek-coder|qwen-max|qwen-plus|qwen-turbo|qwen2\.5-(max|plus|turbo)|glm-4-(flash|air|plus|long)|moonshot-v1|kimi-k2|yi-large|yi-medium|baichuan|ernie|hunyuan|spark|gpt-3\.5|o1-mini)/i;
+
+  API.modelSupportsImages = function (model) {
+    var m = String(model || '');
+    if (!m) return true;
+    return !TEXT_ONLY_MODEL_RE.test(m);
+  };
+
+  API.isImageRelatedError = function (err) {
+    var e = normError(err);
+    return /image|vision|multimodal|image_url|图片|图像|视觉/i.test(String(e.code || '') + ' ' + String(e.message || ''));
+  };
+
+  API.MAX_IMAGE_BYTES_PER_REQUEST = 6 * 1024 * 1024;
+
+  function imagePartsOf(messages) {
+    var out = [];
+    (messages || []).forEach(function (m, mi) {
+      if (!m || !Array.isArray(m.content)) return;
+      m.content.forEach(function (p, pi) {
+        if (p && p.type === 'image_url' && p.image_url && p.image_url.url) {
+          out.push({ mi: mi, pi: pi, bytes: String(p.image_url.url).length });
+        }
+      });
+    });
+    return out;
+  }
+
+  API.countImages = function (messages) {
+    return imagePartsOf(messages).length;
+  };
+
+  // 单次请求图片总大小上限：超出时从最早的消息开始省略图片（保留文字说明）
+  API.limitImageBytes = function (messages, maxBytes) {
+    var limit = maxBytes || API.MAX_IMAGE_BYTES_PER_REQUEST;
+    var list = messages || [];
+    var parts = imagePartsOf(list);
+    var total = 0;
+    parts.forEach(function (p) { total += p.bytes; });
+    if (total <= limit) {
+      list.forEach(compactTextContent);
+      return { messages: list, dropped: 0, bytes: total };
+    }
+    var dropped = 0;
+    for (var i = 0; i < parts.length && total > limit; i++) {
+      var ref = parts[i];
+      var msg = list[ref.mi];
+      if (!msg || !Array.isArray(msg.content)) continue;
+      var url = String((msg.content[ref.pi].image_url || {}).url || '');
+      total -= url.length;
+      msg.content[ref.pi] = { type: 'text', text: '（因单次请求图片总大小超限，这张图片已省略）' };
+      dropped++;
+    }
+    list.forEach(compactTextContent);
+    return { messages: list, dropped: dropped, bytes: total };
+  };
+
+  // 纯文本模型重试用：把 content 数组中的图片全部换成文字说明
+  API.stripImagesToText = function (messages) {
+    (messages || []).forEach(function (m) {
+      if (!m || !Array.isArray(m.content)) return;
+      var texts = [];
+      var images = 0;
+      m.content.forEach(function (p) {
+        if (!p) return;
+        if (p.type === 'text') {
+          if (p.text) texts.push(String(p.text));
+        } else if (p.type === 'image_url') {
+          images++;
+        }
+      });
+      if (!images) return;
+      var text = texts.join('\n');
+      text += (text ? '\n\n' : '') + '（本次请求未发送图片：当前模型不支持图片输入）';
+      m.content = text;
+    });
+    return messages;
+  };
+
+  function compactTextContent(m) {
+    if (!m || !Array.isArray(m.content)) return;
+    var hasImage = false;
+    m.content.forEach(function (p) { if (p && p.type === 'image_url') hasImage = true; });
+    if (hasImage) return;
+    m.content = m.content.map(function (p) { return p && p.text ? String(p.text) : ''; }).join('\n');
+  }
+
   /* ---------------- 通用请求参数整理 ---------------- */
   API.cleanParams = function (params) {
     var out = {};
@@ -342,6 +473,17 @@
     });
     if (Array.isArray(params.stop) && params.stop.length) out.stop = params.stop.filter(Boolean).slice(0, 4);
     else if (typeof params.stop === 'string' && params.stop.trim()) out.stop = [params.stop.trim()];
+    return out;
+  };
+
+  // 数据-23：top_k 不是 OpenAI/Anthropic 官方接口的标准参数，按 provider 能力发送，避免 400/422
+  var NO_TOP_K_RE = /(^|\.)openai\.com|(^|\.)anthropic\.com|azure\.com/i;
+  API.providerSupportsTopK = function (baseUrl) {
+    return !NO_TOP_K_RE.test(String(baseUrl || ''));
+  };
+  API.paramsFor = function (baseUrl, params) {
+    var out = API.cleanParams(params);
+    if (!API.providerSupportsTopK(baseUrl)) delete out.top_k;
     return out;
   };
 })();

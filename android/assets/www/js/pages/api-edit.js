@@ -443,10 +443,23 @@
           toast('请填写 Base URL');
           return;
         }
-        if (!/^https?:\/\//i.test(url)) {
-          setFieldError(baseField, 'Base URL 需以 http:// 或 https:// 开头');
-          toast('Base URL 格式不正确');
+        var v = App.API.validateBaseUrl(url);
+        if (!v.ok) {
+          setFieldError(baseField, v.error);
+          toast(v.error);
           return;
+        }
+        if (v.insecure) {
+          var goOn = await UI.confirm({
+            title: '明文传输风险',
+            message: v.warning + '\n\n仍要使用这个地址吗？',
+            okText: '仍然使用',
+            cancelText: '改用 HTTPS'
+          });
+          if (!goOn) {
+            setFieldError(baseField, '请改用 https:// 地址');
+            return;
+          }
         }
         var keyNow = String(keyInput.value || '').trim();
         if (!keyNow && state.isNew) {
@@ -478,7 +491,8 @@
           } else {
             res = await App.Bridge.call('net.test', {
               baseUrl: url,
-              apiKey: keyNow,
+              providerId: state.id,
+              allowNoKey: !state.isNew,
               timeoutMs: 20000
             });
           }
@@ -552,11 +566,27 @@
         if (!url) {
           setFieldError(baseField, '请填写 Base URL');
           ok = false;
-        } else if (!/^https?:\/\//i.test(url)) {
-          setFieldError(baseField, 'Base URL 需以 http:// 或 https:// 开头');
-          ok = false;
         } else {
-          setFieldError(baseField, '');
+          var vUrl = App.API.validateBaseUrl(url);
+          if (!vUrl.ok) {
+            setFieldError(baseField, vUrl.error);
+            ok = false;
+          } else if (vUrl.insecure) {
+            var goOnSave = await UI.confirm({
+              title: '明文传输风险',
+              message: vUrl.warning + '\n\n仍要保存这个地址吗？',
+              okText: '仍然保存',
+              cancelText: '改用 HTTPS'
+            });
+            if (!goOnSave) {
+              setFieldError(baseField, '请改用 https:// 地址');
+              ok = false;
+            } else {
+              setFieldError(baseField, '');
+            }
+          } else {
+            setFieldError(baseField, '');
+          }
         }
         if (!ok) {
           toast('请检查必填项');

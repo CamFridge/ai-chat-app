@@ -56,6 +56,39 @@ final class Net {
         return b.length() == 0 ? "" : b + "/models";
     }
 
+    /* P1-15（SEC-02）：默认只允许 HTTPS；明文 HTTP 仅放行本机调试地址（须与 network_security_config.xml 白名单一致）。 */
+    private static final String[] LOCAL_HOSTS = new String[]{"localhost", "127.0.0.1", "10.0.2.2"};
+
+    /** SEC-10：单次响应最大 6MB，超过则中断。 */
+    private static final int MAX_RESPONSE_BYTES = 6 * 1024 * 1024;
+    /** SEC-10 / N-21：单行 SSE 数据上限，防止异常服务端撑爆内存。 */
+    private static final int MAX_LINE_CHARS = 2 * 1024 * 1024;
+
+    static final class UrlRejected extends IOException {
+        UrlRejected(String message) { super(message); }
+    }
+
+    private static String hostOf(String url) {
+        try {
+            String h = new URL(url).getHost();
+            return h == null ? "" : h.toLowerCase();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static void checkBase(String baseUrl) throws UrlRejected {
+        String u = chatUrl(baseUrl).toLowerCase();
+        if (u.length() == 0) throw new UrlRejected("缺少 Base URL");
+        if (u.startsWith("https://")) return;
+        if (!u.startsWith("http://")) throw new UrlRejected("仅支持 https:// 或本机调试用的 http:// 地址");
+        String host = hostOf(u);
+        for (String h : LOCAL_HOSTS) {
+            if (h.equals(host)) return;
+        }
+        throw new UrlRejected("出于安全考虑，明文 http:// 只允许本机调试地址（localhost / 127.0.0.1 / 10.0.2.2 / ::1）");
+    }
+
     private static JSONObject errorObj(String code, String message) {
         JSONObject o = new JSONObject();
         try {
@@ -66,6 +99,7 @@ final class Net {
     }
 
     private static JSONObject classify(Throwable e) {
+        if (e instanceof UrlRejected) return errorObj("insecure", e.getMessage());
         if (e instanceof SocketTimeoutException) return errorObj("timeout", "请求超时");
         if (e instanceof UnknownHostException) return errorObj("dns", "域名解析失败：" + e.getMessage());
         if (e instanceof SSLHandshakeException || e instanceof CertificateException) return errorObj("tls", "证书校验失败：" + e.getMessage());
@@ -79,6 +113,8 @@ final class Net {
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(connectMs);
         conn.setReadTimeout(readMs);
+        // SEC-09：禁止自动跟随重定向，避免 Authorization 被带到第三方域名
+        conn.setInstanceFollowRedirects(false);
         conn.setRequestProperty("Accept", "application/json");
         conn.setRequestProperty("User-Agent", "AiChat-Android/1.0");
         if (apiKey != null && apiKey.length() > 0) conn.setRequestProperty("Authorization", "Bearer " + apiKey);
@@ -90,7 +126,12 @@ final class Net {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
-        while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+        int total = 0;
+        while ((n = is.read(buf)) > 0) {
+            total += n;
+            if (total > MAX_RESPONSE_BYTES) throw new IOException("响应过大（超过 6MB），已中断");
+            bos.write(buf, 0, n);
+        }
         return new String(bos.toByteArray(), StandardCharsets.UTF_8);
     }
 
@@ -140,6 +181,7 @@ final class Net {
         }
         HttpURLConnection conn = null;
         try {
+            checkBase(base);
             conn = open(modelsUrl(base), key, Math.min(timeout, 15000), timeout);
             int status = conn.getResponseCode();
             InputStream is = status >= 200 && status < 300 ? conn.getInputStream() : conn.getErrorStream();
@@ -262,11 +304,13 @@ final class Net {
         int timeout = args.optInt("timeoutMs", 120000);
         HttpURLConnection conn = null;
         try {
+            checkBase(base);
             conn = (HttpURLConnection) new URL(chatUrl(base)).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(timeout);
             conn.setDoOutput(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", "AiChat-Android/1.0");
@@ -317,6 +361,23 @@ final class Net {
         return u;
     }
 
+    /** 处理一个已解析的 SSE chunk；返回 false 表示遇到错误事件、应终止本次流。 */
+    private static boolean emitSseChunk(JSONObject chunk, StreamSink sink, JSONObject[] usageRef) {
+        String text = extractText(chunk);
+        if (text.length() > 0) sink.onDelta(text);
+        JSONObject u = chunk.optJSONObject("usage");
+        if (u != null) {
+            usageRef[0] = normalizeUsage(u);
+            sink.onUsage(usageRef[0]);
+        }
+        JSONObject err = chunk.optJSONObject("error");
+        if (err != null) {
+            sink.onError(errorObj(err.optString("code", "stream"), err.optString("message", "生成失败")));
+            return false;
+        }
+        return true;
+    }
+
     /* ---------------- 流式对话（阻塞，由调用线程执行；通过 cancel 取消） ---------------- */
     static void stream(JSONObject args, StreamSink sink, CancelToken token) {
         String base = args.optString("baseUrl", "");
@@ -324,11 +385,13 @@ final class Net {
         int timeout = args.optInt("timeoutMs", 180000);
         HttpURLConnection conn = null;
         try {
+            checkBase(base);
             conn = (HttpURLConnection) new URL(chatUrl(base)).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(timeout);
             conn.setDoOutput(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "text/event-stream");
             conn.setRequestProperty("Cache-Control", "no-cache");
@@ -354,48 +417,58 @@ final class Net {
             if (contentType.contains("text/event-stream") || contentType.contains("stream")) {
                 BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
                 String line;
-                JSONObject usage = null;
-                StringBuilder lineBuf = new StringBuilder();
+                JSONObject[] usageRef = new JSONObject[]{null};
+                StringBuilder acc = new StringBuilder();
+                int totalChars = 0;
                 while ((line = reader.readLine()) != null) {
                     if (token != null && token.cancelled) break;
-                    if (line.length() == 0) continue;
-                    if (!line.startsWith("data:")) {
-                        // 某些服务端会在 SSE 中夹杂注释/心跳
-                        continue;
+                    totalChars += line.length() + 1;
+                    if (totalChars > MAX_RESPONSE_BYTES) {
+                        sink.onError(errorObj("toolarge", "响应过大（超过 6MB），已中断"));
+                        return;
                     }
-                    String data = line.substring(5).trim();
-                    if (data.length() == 0) continue;
-                    if ("[DONE]".equals(data)) break;
-                    if (data.startsWith("{")) {
+                    if (line.length() > MAX_LINE_CHARS) {
+                        sink.onError(errorObj("toolarge", "服务端返回了超大单行数据，已中断"));
+                        return;
+                    }
+                    if (line.length() == 0) {
+                        // N-21：空行代表一个 SSE 事件结束，必要时把多行 data: 拼起来再解析
+                        if (acc.length() == 0) continue;
+                        String t = acc.toString().trim();
+                        acc.setLength(0);
+                        if (t.length() == 0) continue;
+                        if ("[DONE]".equals(t)) break;
                         try {
-                            JSONObject chunk = new JSONObject(data);
-                            String text = extractText(chunk);
-                            if (text.length() > 0) sink.onDelta(text);
-                            JSONObject u = chunk.optJSONObject("usage");
-                            if (u != null) { usage = normalizeUsage(u); sink.onUsage(usage); }
-                            JSONObject err = chunk.optJSONObject("error");
-                            if (err != null) {
-                                sink.onError(errorObj(err.optString("code", "stream"), err.optString("message", "生成失败")));
-                                return;
-                            }
-                        } catch (JSONException e) {
-                            // 非完整 JSON（可能被拆分），先缓冲
-                            lineBuf.append(data);
-                            try {
-                                JSONObject chunk = new JSONObject(lineBuf.toString());
-                                String text = extractText(chunk);
-                                if (text.length() > 0) sink.onDelta(text);
-                                lineBuf.setLength(0);
-                            } catch (JSONException ignore) { }
+                            JSONObject chunk = new JSONObject(t);
+                            if (!emitSseChunk(chunk, sink, usageRef)) return;
+                        } catch (JSONException ignore) {
+                            // 非完整 JSON 的事件忽略，避免中断整段生成
                         }
+                    } else if (line.startsWith("data:")) {
+                        String d = line.substring(5);
+                        if (d.startsWith(" ")) d = d.substring(1);
+                        if (acc.length() == 0) {
+                            String t = d.trim();
+                            if ("[DONE]".equals(t)) break;
+                            try {
+                                JSONObject chunk = new JSONObject(t);
+                                if (!emitSseChunk(chunk, sink, usageRef)) return;
+                                continue;
+                            } catch (JSONException e) {
+                                acc.append(d);
+                                continue;
+                            }
+                        }
+                        acc.append('\n').append(d);
                     }
+                    // 其他字段（event: / id: / : 心跳注释）忽略
                 }
                 reader.close();
                 if (token != null && token.cancelled) {
                     sink.onError(errorObj("cancel", "已取消"));
                     return;
                 }
-                sink.onDone(usage);
+                sink.onDone(usageRef[0]);
             } else {
                 // 服务端忽略了 stream=true，直接返回完整 JSON
                 String body = readAll(is);

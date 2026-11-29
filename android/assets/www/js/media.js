@@ -15,8 +15,17 @@
 
   var MAX_IMAGE_DATA = 3.2 * 1024 * 1024; // data URI 长度上限（约 2.4MB 原图）
   var MAX_FILE_CHARS = 8000;              // 文本文件入上下文的最大字符数
-  var MAX_FILE_BYTES = 2 * 1024 * 1024;   // 文本文件读取上限
+  var MAX_FILE_BYTES = 2 * 1024 * 1024;   // 文本文件读取上限（UTF-8 字节）
   var MAX_LIBRARY_IMAGES = 60;            // 单角色图片库上限
+  var MAX_LIBRARY_BYTES = 40 * 1024 * 1024; // 单角色图片库总大小上限
+
+  // 数据-17：按 UTF-8 字节数计算文本大小，而不是字符数
+  function utf8BytesOf(text) {
+    try {
+      if (typeof Blob === 'function') return new Blob([String(text || '')]).size;
+    } catch (e) { /* 忽略 */ }
+    return String(text || '').length;
+  }
 
   function newId(prefix) {
     var id = (U && U.uid) ? U.uid() : (prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
@@ -105,15 +114,16 @@
         var name = safeText(res.name, 80);
         var text = String(res.data || '');
         if (!name && !text) return null; // 用户取消
-        if (text.length > MAX_FILE_BYTES) {
-          return Promise.reject(new Error('文件太大了，请选择小于 2MB 的文本文件'));
+        var bytes = utf8BytesOf(text);
+        if (bytes > MAX_FILE_BYTES) {
+          return Promise.reject(new Error('文件太大了，请选择小于 2MB（UTF-8 字节）的文本文件'));
         }
         var truncated = text.length > MAX_FILE_CHARS;
         return {
           kind: 'file',
           name: name || '文件.txt',
           mime: 'text/plain',
-          size: text.length,
+          size: bytes,
           text: truncated ? text.slice(0, MAX_FILE_CHARS) : text,
           truncated: truncated
         };
@@ -150,7 +160,24 @@
       if (n >= MAX_LIBRARY_IMAGES) {
         throw new Error('这个角色的图片库最多 ' + MAX_LIBRARY_IMAGES + ' 张，请先删掉一些');
       }
-      return D.put('characterImages', rec);
+      // 数据-18：先检查总量再写入，写入后复核，避免并发 count→put 竞态突破上限
+      return Media.list(characterId).then(function (exist) {
+        var total = 0;
+        (exist || []).forEach(function (x) { total += Number(x.size) || bytesOfDataUri(x.dataUri); });
+        if (total + rec.size > MAX_LIBRARY_BYTES) {
+          throw new Error('这个角色的图片库总大小已达上限（40MB），请先删掉一些');
+        }
+        return D.put('characterImages', rec).then(function () {
+          return Media.count(characterId).then(function (n2) {
+            if (n2 > MAX_LIBRARY_IMAGES) {
+              return D.del('characterImages', rec.id).then(function () {
+                throw new Error('图片库已满（并发写入），请稍后重试');
+              });
+            }
+            return rec;
+          });
+        });
+      });
     });
   };
 

@@ -144,6 +144,23 @@
     return '（本机演示模式）我收到你的消息了：「' + (p || '你好') + '」。\n\n这是浏览器预览下的模拟回复：在 Android APK 中，这里会通过你配置的远程 API 流式生成真实内容。\n\n可以试着打开「设置 → 使用帮助」看看引导助手，或长按底部绿色小球试试「怎么走」。';
   }
 
+  /** P1-14：mock 模式下也模拟「Key 由原生侧按 providerId 查询」，JS 不再传明文 Key。 */
+  function mockKeyOf(args) {
+    var pid = args && args.providerId;
+    if (!pid) return '';
+    var v = secGet('key:' + pid);
+    return v == null ? '' : String(v);
+  }
+
+  function mockBasicUrlError(base) {
+    if (!/^https?:\/\//i.test(base)) return { ok: false, models: [], error: { code: 'nobase', message: '缺少或非法的 Base URL' } };
+    if (/^https:\/\//i.test(base)) return null;
+    var host = '';
+    try { host = String(new URL(base).hostname || ''); } catch (e) { host = ''; }
+    if (host === 'localhost' || host === '127.0.0.1' || host === '10.0.2.2') return null;
+    return { ok: false, models: [], error: { code: 'insecure', message: '出于安全考虑，明文 http:// 只允许本机调试地址' } };
+  }
+
   function mockCall(method, args, opts) {
     args = args || {};
     return new Promise(function (resolve, reject) {
@@ -153,9 +170,11 @@
           switch (method) {
             case 'net.test': {
               var base = String(args.baseUrl || '');
-              if (!/^https?:\/\//i.test(base)) { resolve({ ok: false, models: [], error: { code: 'nobase', message: '缺少或非法的 Base URL' } }); return; }
-              if (!args.apiKey || String(args.apiKey).length < 6) { resolve({ ok: false, models: [], error: { code: '401', message: 'Unauthorized：Key 看起来不完整' } }); return; }
-              if (/limit|rate/i.test(String(args.apiKey))) { resolve({ ok: false, models: [], error: { code: '429', message: 'Rate limit exceeded' } }); return; }
+              var baseErr = mockBasicUrlError(base);
+              if (baseErr) { resolve(baseErr); return; }
+              var key = mockKeyOf(args);
+              if ((!key || key.length < 6) && !args.allowNoKey) { resolve({ ok: false, models: [], error: { code: '401', message: 'Unauthorized：Key 看起来不完整' } }); return; }
+              if (/limit|rate/i.test(key)) { resolve({ ok: false, models: [], error: { code: '429', message: 'Rate limit exceeded' } }); return; }
               resolve({ ok: true, status: 200, models: MOCK_MODELS.slice() });
               return;
             }
@@ -174,7 +193,11 @@
               resolve({ ok: secSet(args.key, args.value) });
               return;
             case 'secure.get':
+              // 仅浏览器 mock 保留；原生桥已删除（P1-14）
               resolve({ value: secGet(args.key) });
+              return;
+            case 'secure.has':
+              resolve({ ok: !!secGet(args.key) });
               return;
             case 'secure.del':
               resolve({ ok: secDel(args.key) });

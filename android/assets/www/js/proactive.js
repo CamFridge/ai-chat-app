@@ -246,20 +246,19 @@
     if (i >= 0 && j > i) {
       try {
         var obj = JSON.parse(t.slice(i, j + 1));
-        if (obj && obj.send === false) return { action: 'skip' };
-        if (obj && obj.send === true) {
+        if (!obj || typeof obj !== 'object') return { action: 'fail' };
+        if (obj.send === false) return { action: 'skip' };
+        if (obj.send === true) {
           var m = String(obj.message || '').trim();
           return m ? { action: 'send', text: m } : { action: 'fail' };
         }
-        var m2 = String((obj && obj.message) || '').trim();
-        if (m2) return { action: 'send', text: m2 };
-      } catch (e) { /* 继续走兜底 */ }
+        // P1-20（C08）：缺少显式 send:true 的 JSON 不再当作发送
+        return { action: 'fail' };
+      } catch (e) { return { action: 'fail' }; }
     }
-    if (/"send"\s*:\s*false/.test(t)) return { action: 'skip' };
-    var cleaned = t.replace(/^\s*null\s*/i, '').trim();
-    if (!cleaned || /^null$/i.test(cleaned)) return { action: 'fail' };
-    if (cleaned.charAt(0) === '{') return { action: 'fail' };
-    return { action: 'send', text: cleaned };
+    // P1-20（C08）：解析失败/非 JSON 纯文本一律按失败处理，
+    // 只接受模型显式输出 {"send":true,"message":"..."}。
+    return { action: 'fail' };
   }
 
   function buildContext(opts) {
@@ -352,40 +351,49 @@
             createdAt: Date.now()
           };
           return App.DB.put('messages', msg).then(function (saved) {
-            var preview = '';
-            try {
-              if (App.ChatKit && App.ChatKit.previewMessage) preview = App.ChatKit.previewMessage(saved, 60);
-            } catch (e) { preview = text.slice(0, 60); }
-            var unread = (session.unread || 0) + 1;
-            var patch = {
-              id: session.id,
-              unread: unread,
-              lastText: preview || text.slice(0, 60),
-              lastRole: 'assistant',
-              lastAt: saved.createdAt,
-              updatedAt: saved.createdAt
-            };
-            var nextSession = {};
-            Object.keys(session).forEach(function (k) { nextSession[k] = session[k]; });
-            Object.keys(patch).forEach(function (k) { nextSession[k] = patch[k]; });
-            return App.DB.put('sessions', nextSession).then(function () {
-              lastTarget = { sessionId: session.id, name: character.name || '角色' };
-              // 通知聊天页/列表刷新
-              try {
-                document.dispatchEvent(new CustomEvent('aichat:session-updated', {
-                  detail: { sessionId: session.id, reason: 'proactive' }
-                }));
-              } catch (e) { /* 忽略 */ }
-              // 若用户当前就在这个会话页，则不当成未读提示
-              var inChat = false;
-              try {
-                var cur = App.Router && App.Router.current ? App.Router.current() : null;
-                if (cur && cur.name === 'chat' && cur.params && cur.params.sessionId === session.id) inChat = true;
-              } catch (e2) { /* 忽略 */ }
-              if (!inChat) {
-                toast((character.name || '角色') + ' 发来一条消息', 'info');
+            // P1-21（C09）：写回前重新读取会话，避免用户刚删除会话后又被"复活"，
+            // 同时用最新 session 合并计数，避免覆盖并发修改。
+            return App.DB.get('sessions', session.id).then(function (fresh) {
+              if (!fresh) {
+                // 会话已被删除：回滚刚写入的消息，避免留下僵尸数据
+                return App.DB.del('messages', saved.id).catch(function () { return null; }).then(function () {
+                  return 'fail';
+                });
               }
-              return 'sent';
+              var preview = '';
+              try {
+                if (App.ChatKit && App.ChatKit.previewMessage) preview = App.ChatKit.previewMessage(saved, 60);
+              } catch (e) { preview = text.slice(0, 60); }
+              var patch = {
+                id: fresh.id,
+                unread: Number(fresh.unread || 0) + 1,
+                lastText: preview || text.slice(0, 60),
+                lastRole: 'assistant',
+                lastAt: saved.createdAt,
+                updatedAt: saved.createdAt
+              };
+              var nextSession = {};
+              Object.keys(fresh).forEach(function (k) { nextSession[k] = fresh[k]; });
+              Object.keys(patch).forEach(function (k) { nextSession[k] = patch[k]; });
+              return App.DB.put('sessions', nextSession).then(function () {
+                lastTarget = { sessionId: fresh.id, name: character.name || '角色' };
+                // 通知聊天页/列表刷新
+                try {
+                  document.dispatchEvent(new CustomEvent('aichat:session-updated', {
+                    detail: { sessionId: fresh.id, reason: 'proactive' }
+                  }));
+                } catch (e) { /* 忽略 */ }
+                // 若用户当前就在这个会话页，则不当成未读提示
+                var inChat = false;
+                try {
+                  var cur = App.Router && App.Router.current ? App.Router.current() : null;
+                  if (cur && cur.name === 'chat' && cur.params && cur.params.sessionId === fresh.id) inChat = true;
+                } catch (e2) { /* 忽略 */ }
+                if (!inChat) {
+                  toast((character.name || '角色') + ' 发来一条消息', 'info');
+                }
+                return 'sent';
+              });
             });
           });
         });

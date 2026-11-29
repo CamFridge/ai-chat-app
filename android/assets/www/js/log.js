@@ -31,11 +31,24 @@
     } catch (e) {
       s = '[无法序列化]';
     }
+    s = maskSecrets(s);
     if (typeof max === 'number' && s.length > max) s = s.slice(0, max) + '…';
     return s;
   }
 
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  // 数据-20 / SEC-07 / SEC-18：日志脱敏，避免 API Key、Bearer Token、dataURI 图片等敏感内容落盘
+  function maskSecrets(s) {
+    var t = String(s == null ? '' : s);
+    t = t.replace(/\bsk-[A-Za-z0-9._\-]{6,}\b/g, 'sk-***');
+    t = t.replace(/\b(Bearer\s+)[A-Za-z0-9._\-]+/gi, '$1***');
+    t = t.replace(/\b(api[_-]?key["'\s:=]+)[A-Za-z0-9._\-]{6,}/gi, '$1***');
+    t = t.replace(/data:(image|application)\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{200,}/gi, 'data:$1/…;base64,***');
+    t = t.replace(/([?&](?:key|token|api_key|access_token)=)[^&\s]+/gi, '$1***');
+    t = t.replace(/\b(aichat\.secure|key:)[A-Za-z0-9._-]+/g, '$1***');
+    return t;
+  }
 
   function fmtTime(ts) {
     var d = new Date(ts || Date.now());
@@ -126,6 +139,8 @@
     clear: function () {
       entries = [];
       try { window.localStorage.removeItem(STORE_KEY); } catch (e) {}
+      // 数据-20 / SEC-15：一并清掉缓存的上次设备信息，避免残留
+      try { window.localStorage.removeItem('aichat.logs.lastInfo'); } catch (e) {}
     },
     text: text,
     fmtTime: fmtTime,

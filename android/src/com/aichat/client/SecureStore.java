@@ -110,6 +110,16 @@ final class SecureStore {
         }
     }
 
+    /** P1-14（SEC-01）：只回答「是否存在」，不把明文 Key 交给 JS。 */
+    static boolean has(Context ctx, String key) {
+        try {
+            String encoded = prefs(ctx).getString(key, null);
+            return encoded != null && encoded.length() > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static JSONObject del(Context ctx, String key) {
         JSONObject r = new JSONObject();
         try {

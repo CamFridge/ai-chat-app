@@ -23,9 +23,16 @@
     return false;
   }
 
+  function safeBgUri(uri) {
+    var s = String(uri || '');
+    // SEC-11：背景默认只允许本地内联 data:image，远程 URL 不加载
+    return /^data:image\//i.test(s) ? s : '';
+  }
+
   function bgCss(uri) {
-    if (!uri) return 'none';
-    return 'url("' + String(uri).replace(/"/g, '%22') + '")';
+    var s = safeBgUri(uri);
+    if (!s) return 'none';
+    return 'url("' + s.replace(/"/g, '%22') + '")';
   }
 
   function apply() {
@@ -46,8 +53,8 @@
       map = map || {};
       return {
         style: isStyle(map.chat_style) ? map.chat_style : DEFAULTS.style,
-        bg: typeof map.chat_bg === 'string' ? map.chat_bg : '',
-        avatar: typeof map.user_avatar === 'string' ? map.user_avatar : ''
+        bg: safeBgUri(map.chat_bg),
+        avatar: /^data:image\//i.test(String(map.user_avatar || '')) ? String(map.user_avatar) : ''
       };
     }).catch(function () { return DEFAULTS; });
   }
@@ -83,14 +90,14 @@
     },
     getBackground: function () { return cfg.bg; },
     setBackground: function (dataUri) {
-      cfg.bg = typeof dataUri === 'string' ? dataUri : '';
+      cfg.bg = safeBgUri(dataUri);
       apply();
       return persist('chat_bg', cfg.bg);
     },
     clearBackground: function () { return S.setBackground(''); },
     getUserAvatar: function () { return cfg.avatar; },
     setUserAvatar: function (dataUri) {
-      cfg.avatar = typeof dataUri === 'string' ? dataUri : '';
+      cfg.avatar = /^data:image\//i.test(String(dataUri || '')) ? String(dataUri) : '';
       apply();
       return persist('user_avatar', cfg.avatar);
     },
