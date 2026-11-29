@@ -25,6 +25,7 @@
 - 大小：447,089 bytes（0.43 MB）
 - SHA-256：`5A9C5BF89C048750ABD4A71CCC2B258CC8B6E455190C4A0D75B95D8C1DF313F3`（同一份源码重建后因 zip 内文件时间戳不同，SHA-256 会变化；字节数与证书不变。上一版 10.02.1114 为 `ABF956C2…216F`、447,089 B）
 - 包名：`com.aichat.client`；版本：`10.03.1114（versionCode 1003114）`
+- 版本号规则（β 测试期）：1.x 系列（`v1.0.0`–`v1.5.0`）为 β 测试阶段，`versionName=1.x.y`、`versionCode` 从 1 递增到 17。
 - 版本号规则：`1`=α 测试、`0`=第 0 个大版本、`03`=第 3 个小版本、`1114`=发布日期 11-14；`versionCode` 取数字串去点（1003114），须大于上一版 1002114
 - minSdk 26（Android 8.0）/ targetSdk 34 / compileSdk 34
 - 签名：APK Signature Scheme v1 + v2 + v3 三种方案均已写入（`META-INF/AICHAT.SF/.RSA`、APK Signing Block v2/v3）；`apksigner verify --min-sdk-version 21` 复验三者全为 true，默认 `apksigner verify` 因 APK minSdk 26 只做 v2/v3 校验，显示 v1=false 属「未校验/不适用」而非签名缺失；`zipalign` 4 字节对齐校验通过

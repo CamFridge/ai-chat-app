@@ -13,21 +13,23 @@ APK 均发布在 [Releases](https://github.com/CamFridge/ai-chat-app/releases) �
 | [α测试 10.03.1114](https://github.com/CamFridge/ai-chat-app/releases/download/v10.03.1114/AI-Chat-10.03.1114.apk)（prerelease） | 1003114 | 2026-11-14 允许截屏：取消 `FLAG_SECURE`，系统截屏/录屏/最近任务预览恢复可用 | 447,089 B | `5A9C5BF89C048750ABD4A71CCC2B258CC8B6E455190C4A0D75B95D8C1DF313F3` |
 | [α测试 10.02.1114](https://github.com/CamFridge/ai-chat-app/releases/download/v10.02.1114/AI-Chat-10.02.1114.apk)（prerelease） | 1002114 | 2026-11-14 真机 API 接入修复：Android 9 / WebView 70 上桥线程调用 `WebView.getUrl()` 抛异常，导致测试连接与发消息全部失败 | 447,089 B | `ABF956C20EA6483E63A5508F50C6971DA76443F698DF32DA65DF74072DE6216F` |
 | [α测试 10.01.1114](https://github.com/CamFridge/ai-chat-app/releases/download/v10.01.1114/AI-Chat-10.01.1114.apk)（prerelease） | 1001114 | 2026-11-14 UI 修正：聊天气泡改回按内容收缩（撤销 v1.5.0 批次0 的铺满）、弹层选项按钮铺满整格；版本号启用 α 方案 | 447,089 B | `B8A8D4174AEFB8F5DB3F283C3C1C61597D62F9B98BF2563AD9D5F2BE12EDE49C` |
-| [v1.5.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.5.0/AI-Chat-1.5.0.apk) | 17 | 2026-11-14 审查问题修复：气泡铺满整列、备份往返、多模态附件、导入原子化、Key 留在原生侧、HTTPS-only、群聊 8 人上限等 | 442,993 B | `6034C9B86B6E4EF1D08CB18775521A82AEBE9F80C76FC3BA82F3BE6C5C5BA7AD` |
-| [v1.4.3](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.3/AI-Chat-1.4.3.apk) | 16 | 老内核（Chrome 70 WebView）气泡重叠 / 整页错位修复 | 418,344 B | `00BA86418E130B52F06093F6389EC93619CEA93C32B9F1236B8161A8E1118932` |
-| [v1.4.2](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.2/AI-Chat-1.4.2.apk) | 15 | 聊天页点击换头像/背景、空白气泡与键盘遮挡修复 | 418,344 B | `28A15B9F1DCBAAB72EB11AE2F8C2F804EDF0231FBF2BF645CF67077CC3F73CB6` |
-| [v1.4.1](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.1/AI-Chat-1.4.1.apk) | 14 | 页面错位/不能滑动加固 + 「界面自检」取证入口 | 414,248 B | `0FAB1B5FF9DE96F1D05665FCDF0B154A6453504E752755D238891275C5314DC7` |
-| [v1.4.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.0/AI-Chat-1.4.0.apk) | 13 | 世界书、群聊、角色卡 V2、多身份、消息分支、预设文本模式 | 410,152 B | `48E6363C7CCE0FA9295502FAEA69EDF282813FBAB2520C40DEB4D9A34FF3440E` |
-| [v1.3.5](https://github.com/CamFridge/ai-chat-app/releases/download/v1.3.5/AI-Chat-1.3.5.apk) | 12 | 按钮自适应、长图显示、粘贴长文生成人格 | 331,180 B | `1A0FBFD5611E1A28D09D93A2B7D85CBCA958B0F7B97CBB4FAEB3CA14632F4109` |
-| [v1.3.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.3.0/AI-Chat-1.3.0.apk) | 7 | 聊天外观（微信/iMessage/QQ）、聊天背景、角色性别、角色级上帝模式、图片库独立入口、会话存档 | 310,565 B | `367F070A550B9FE64B386379A642A6C824BF086273EB629F75DB89D88B733151` |
-| [v1.2.2](https://github.com/CamFridge/ai-chat-app/releases/download/v1.2.2/AI-Chat-1.2.2.apk) | 6 | 主动消息随机间隔可调上下限、到点模型决策、引导光标高亮 | 298,141 B | `232AC425D42481070B9671E99ACC39054A342C34DEEA777C827F2266F629346F` |
-| [v1.2.1](https://github.com/CamFridge/ai-chat-app/releases/download/v1.2.1/AI-Chat-1.2.1.apk) | 5 | 主动消息随机间隔、空开场白 | 294,045 B | `9760F593867D0FCF962769831849134F03F78B694F64D4341DE7E42B327A23B6` |
-| [v1.2.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.2.0/AI-Chat-1.2.0.apk) | 4 | 角色主动消息 + 问候语首选/备选 | 289,949 B | `FF4649A1917B05A58F31F01BC97DF83A800ED89B5B9B586C84452099D934AF67` |
-| [v1.1.1](https://github.com/CamFridge/ai-chat-app/releases/download/v1.1.1/AI-Chat-1.1.1.apk) | 3 | 流畅度修复 | 277,589 B | `D615EDEF20094DDC7142AC1054482037DF8B6F1CBE3AF6DEA5C940CD5721B633` |
-| [v1.1.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.1.0/AI-Chat-1.1.0.apk) | 2 | 角色图片库、收发图片/文件、动作斜体、上帝模式、AI 补全重做 | 277,589 B | `DC7F19738F901E2C5CDABC7CD22356478A489C082AB028B14F7A585FEA9D5577` |
-| [v1.0.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.0.0/AI-Chat-1.0.0.apk) | 1 | 首个版本 | 261,137 B | `E1CCB36074DD5378D719E9DA83EBB3AA6071BD0E584E8AABFC853B6249E7B339` |
+| [β测试 v1.5.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.5.0/AI-Chat-1.5.0.apk) | 17 | 2026-11-14 审查问题修复：气泡铺满整列、备份往返、多模态附件、导入原子化、Key 留在原生侧、HTTPS-only、群聊 8 人上限等 | 442,993 B | `6034C9B86B6E4EF1D08CB18775521A82AEBE9F80C76FC3BA82F3BE6C5C5BA7AD` |
+| [β测试 v1.4.3](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.3/AI-Chat-1.4.3.apk) | 16 | 老内核（Chrome 70 WebView）气泡重叠 / 整页错位修复 | 418,344 B | `00BA86418E130B52F06093F6389EC93619CEA93C32B9F1236B8161A8E1118932` |
+| [β测试 v1.4.2](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.2/AI-Chat-1.4.2.apk) | 15 | 聊天页点击换头像/背景、空白气泡与键盘遮挡修复 | 418,344 B | `28A15B9F1DCBAAB72EB11AE2F8C2F804EDF0231FBF2BF645CF67077CC3F73CB6` |
+| [β测试 v1.4.1](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.1/AI-Chat-1.4.1.apk) | 14 | 页面错位/不能滑动加固 + 「界面自检」取证入口 | 414,248 B | `0FAB1B5FF9DE96F1D05665FCDF0B154A6453504E752755D238891275C5314DC7` |
+| [β测试 v1.4.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.4.0/AI-Chat-1.4.0.apk) | 13 | 世界书、群聊、角色卡 V2、多身份、消息分支、预设文本模式 | 410,152 B | `48E6363C7CCE0FA9295502FAEA69EDF282813FBAB2520C40DEB4D9A34FF3440E` |
+| [β测试 v1.3.5](https://github.com/CamFridge/ai-chat-app/releases/download/v1.3.5/AI-Chat-1.3.5.apk) | 12 | 按钮自适应、长图显示、粘贴长文生成人格 | 331,180 B | `1A0FBFD5611E1A28D09D93A2B7D85CBCA958B0F7B97CBB4FAEB3CA14632F4109` |
+| [β测试 v1.3.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.3.0/AI-Chat-1.3.0.apk) | 7 | 聊天外观（微信/iMessage/QQ）、聊天背景、角色性别、角色级上帝模式、图片库独立入口、会话存档 | 310,565 B | `367F070A550B9FE64B386379A642A6C824BF086273EB629F75DB89D88B733151` |
+| [β测试 v1.2.2](https://github.com/CamFridge/ai-chat-app/releases/download/v1.2.2/AI-Chat-1.2.2.apk) | 6 | 主动消息随机间隔可调上下限、到点模型决策、引导光标高亮 | 298,141 B | `232AC425D42481070B9671E99ACC39054A342C34DEEA777C827F2266F629346F` |
+| [β测试 v1.2.1](https://github.com/CamFridge/ai-chat-app/releases/download/v1.2.1/AI-Chat-1.2.1.apk) | 5 | 主动消息随机间隔、空开场白 | 294,045 B | `9760F593867D0FCF962769831849134F03F78B694F64D4341DE7E42B327A23B6` |
+| [β测试 v1.2.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.2.0/AI-Chat-1.2.0.apk) | 4 | 角色主动消息 + 问候语首选/备选 | 289,949 B | `FF4649A1917B05A58F31F01BC97DF83A800ED89B5B9B586C84452099D934AF67` |
+| [β测试 v1.1.1](https://github.com/CamFridge/ai-chat-app/releases/download/v1.1.1/AI-Chat-1.1.1.apk) | 3 | 流畅度修复 | 277,589 B | `D615EDEF20094DDC7142AC1054482037DF8B6F1CBE3AF6DEA5C940CD5721B633` |
+| [β测试 v1.1.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.1.0/AI-Chat-1.1.0.apk) | 2 | 角色图片库、收发图片/文件、动作斜体、上帝模式、AI 补全重做 | 277,589 B | `DC7F19738F901E2C5CDABC7CD22356478A489C082AB028B14F7A585FEA9D5577` |
+| [β测试 v1.0.0](https://github.com/CamFridge/ai-chat-app/releases/download/v1.0.0/AI-Chat-1.0.0.apk) | 1 | 首个版本 | 261,137 B | `E1CCB36074DD5378D719E9DA83EBB3AA6071BD0E584E8AABFC853B6249E7B339` |
 
 签名证书 SHA-256：`F4AAA0A8AC71DCA67AD95F290F106A44C12D694F8477305FB213828AB92D2590`。
+
+> **版本号规则（β 测试期）**：1.x 系列（`v1.0.0`–`v1.5.0`）为 β 测试阶段，`versionName=1.x.y`、`versionCode` 从 1 递增到 17。
 
 > **版本号规则（α 测试起）**：`1`=α 测试、`0`=第 0 个大版本、`NN`=第 N 个小版本、`1114`=发布日期 11-14，即 `versionName=10.03.1114`；`versionCode` 取数字串去点 `1003114`（须大于上一版，Android 要求单调递增）。
 
@@ -67,7 +69,7 @@ adb install -r AI-Chat-10.03.1114.apk
 - **弹层选项按钮铺满整格**：`android/assets/www/css/base.css:720-732` 给 `.sheet-item` 加 `width:100%` 与 `text-align:left`。根因是它由 `UI.sheet` 生成为 `<button>`，Chrome/WebView 里即使 `display:flex` 也按内容收缩（修复前实测宽 64~188px），导致整行右侧空白点不到、分隔线只有文字宽、带副标题的选项居中。
 - **验证**：54 个前端 JS `node --check` 0 失败；无头 Chrome 390×844 与 320×700 实测（短气泡 54px；长气泡 326 / 256px 上限；用户窗口右缘 338 / 268；`.sheet-item` 全部 `x=0/w=390`、左对齐、点行最右缘能选中）；`scripts/e2e-layout.js` 14/14、`scripts/e2e-chat.js` 全部通过；`scripts/probe-overlap.js` 相邻消息相交 / 文字溢出气泡盒 / 高度塌陷均为 0；APK 内 `assets/www` 54 个文件与源码逐一 SHA-256 一致（相对 v1.5.0 APK 只改了 `css/base.css`、`css/pages-chat.css`）；`aapt2 dump badging` = versionCode 1001114 / versionName 10.01.1114 / minSdk 26 / targetSdk 34，无 `debuggable`；`zipalign -c 4` 通过；`apksigner` v1 + v2 + v3 三种签名均写入（`META-INF/AICHAT.SF/.RSA` 存在；`apksigner verify --min-sdk-version 21` 复验三者全为 true，默认 `verify` 因 APK minSdk 26 只校验 v2/v3、v1 显示 false 属未校验而非缺失），证书 SHA-256 不变（可覆盖升级）；真机安装验证仍待用户反馈（本机模拟器无法启动）。
 
-### v1.5.0 — 2026-11-14 审查问题修复版（已发布）
+### β测试 v1.5.0 — 2026-11-14 审查问题修复版（已发布）
 
 对应 2026-11-14 全量审查（106 条，审查记录为内部文档、不随仓库发布），按批次修复：
 
@@ -79,14 +81,14 @@ adb install -r AI-Chat-10.03.1114.apk
 - **批次5 P2 清理**：CSP、FLAG_SECURE、通知锁屏隐私、外跳 scheme 白名单、日志脱敏、剪贴板提示、响应/行长度上限、禁重定向、SSE 多行 data 拼接、DB 阻塞超时、页面构建超时、图片库 40MB 与存档 60/300 上限、错误码/top_k 兼容、搜索文案修正等。
 - **验证**：44 个前端 JS `node --check`、6 个 Java `javac` 通过；7 套 E2E 全绿（e2e-v140 98/98、e2e-saves 14/14、e2e-chat 36/36、e2e-import 备份往返 26 项、onboarding/proactive/media 全过）；APK v1+v2+v3 签名校验通过、证书不变可覆盖升级。真机/模拟器安装验证未完成（本机模拟器无法启动）。
 
-### v1.4.3 — 老内核 WebView 气泡重叠 / 整页错位修复
+### β测试 v1.4.3 — 老内核 WebView 气泡重叠 / 整页错位修复
 
 - **现场**：Android 9 真机的 WebView UA 是 `Chrome/70.0.3538.110`（2018 年内核），表现为 AI 长气泡文字压到相邻消息上、内容画到顶栏/输入栏上。
 - **根因**：Chrome 70 在「高度受限的 flex 列 + `overflow:auto`」里让子项参与 flex 收缩、自动最小尺寸失效，每条消息被压到比内容还矮；页面级 `.page` 也是 flex 列，所以列表页整页错位；该内核还不支持 flex `gap`（`CSS.supports('gap','1px')` 因 grid 支持而误报 true）。
 - **修复**：滚动容器直接子项统一 `flex-shrink: 0`；外壳从 `position:fixed` 改回「`position:relative` + 百分比高度」；顶栏/场景条显式 `z-index`；`main.js` 新增 `probeFlexGap()` 实测 flex 间距，不支持时给 `<html>` 加 `.no-flex-gap` 用外边距兜底；「设置 → 诊断 → 界面自检」新增 `flex 间距实测` 与「消息区」现场数据（行高数组、相邻相交数、被压扁数）。
 - **验证**：`node --check` 全过；`scripts/probe-overlap.js` 新增「模拟老内核压缩」4 个场景（行高被压成 19/60/55/62，与真机截图一致；恢复 `flex-shrink:0` 后为 67/207/192/215）；`scripts/probe-layout.js` 15 个页面 `visiblePages=1`、无重叠/横向溢出/JS 异常。
 
-### v1.4.2 — 聊天页换头像/背景 · 气泡重叠排查 · 键盘自适应
+### β测试 v1.4.2 — 聊天页换头像/背景 · 气泡重叠排查 · 键盘自适应
 
 - **聊天页内自定义外观**：点聊天页任意头像即可换「我」/角色头像；会话菜单新增「换我的头像」「聊天背景」；角色信息抽屉新增「换头像」。
 - **空白气泡**：请求失败或正文为空时不再渲染空白白气泡，只保留错误条与「重试」。
@@ -94,14 +96,14 @@ adb install -r AI-Chat-10.03.1114.apk
 - **键盘只盖不 resize 的 WebView**：`main.js` 用 `visualViewport` 算出键盘高度写入 `--kb-inset`，`.shell` 底部随之收缩，输入框不再与消息叠在一起。
 - 顺带修正文本模式样式选择器（`.msg.ai .msg-bubble.text-mode`）。
 
-### v1.4.1 — 页面错位/不能滑动加固 + 界面自检
+### β测试 v1.4.1 — 页面错位/不能滑动加固 + 界面自检
 
 - **骨架布局不再依赖视口单位**：`.shell` 改为四边定位钉在视口四角。
 - **去掉 `inset` 简写**：全仓 13 处 `inset: 0` 改写为 `top/right/bottom/left`（`inset` 需要 Chrome 87+，老 WebView 整条声明失效会导致整页错位）。
 - **滚动容器统一手势**：`.page-body` / `.page` / `.page-scroll` 加 `touch-action: pan-y`、`overscroll-behavior: contain`、`overflow-x: hidden`。
 - **新增「设置 → 诊断 → 界面自检」**：一键采集 UA/内核版本、屏幕与窗口尺寸、视觉视口、`dvh`/`inset`/flex gap/`:has` 支持情况、关键容器尺寸与可滚动容器清单，可一键复制反馈。
 
-### v1.4.0 — 世界书 / 群聊 / 角色卡 V2 / 多身份 / 消息分支 / 预设文本模式
+### β测试 v1.4.0 — 世界书 / 群聊 / 角色卡 V2 / 多身份 / 消息分支 / 预设文本模式
 
 - **世界书 Lorebook**：DB 升到 v4（新增 `lorebooks` / `loreEntries` / `groups` 三表）；条目支持触发词/次要触发词/常驻/优先级/大小写敏感与 token 预算，命中条目按预算注入 system；世界观详情可一键 AI 生成条目。入口：角色编辑页「世界书」、聊天页会话菜单「世界书」。
 - **群聊**：2~8 个角色拉进一个群，由 API 按上下文决定谁接话，回复首行 `【角色名】` 被解析并显示发言人；聊天页顶部显示「群聊 · N 人」，可管理成员/改名/解散。
@@ -110,21 +112,21 @@ adb install -r AI-Chat-10.03.1114.apk
 - **从消息分支对话**：消息菜单 →「从这里分支对话」，复制该消息及之前历史为新会话，原会话不受影响。
 - **预设文本模式**：预设 `mode = 文本` 时按纯文本补全渲染（保留换行、不解析 Markdown/斜体），并在 system 追加纯文本约束。
 
-### v1.3.5 — 按钮自适应 / 长图显示 / 长文字生成人格
+### β测试 v1.3.5 — 按钮自适应 / 长图显示 / 长文字生成人格
 
 - **按钮自适应**：统一 `.btn` 最小高度、内边距与换行策略；底部操作栏按钮改为等宽 flex，窄屏（≤360px）自动收窄；实测 320px 宽度下创建页/角色编辑页三按钮等宽、无横向溢出。
 - **长截图显示**：聊天里的长截图显示为「长图卡片」（带角标），点击后进入可上下滚动的全宽预览；补 `min-height:0` 修复向导/列表无法滚动。
 - **粘贴长文字生成人格**：新建角色第 1 步可粘贴长设定或旧聊天记录，AI 整理成角色卡后进入预览（≥20 字校验、失败降级为可编辑草稿）。
 - 验证：新增 `e2e-layout` 14 项，`e2e-import` 扩到 28 项，全量 **15 套 E2E** 通过。
 
-### v1.3.1 ~ v1.3.4 — 中间版本（无独立 APK）
+### β测试 v1.3.1 ~ v1.3.4 — 中间版本（无独立 APK）
 
 - **v1.3.1 人格导入**：导入 `.md` / `.prompt` / `.txt` / `.json` / `.jsonl` 设定文件、DeepSeek 聊天记录（JSON 或「我：/TA：」纯文本），或上传聊天截图让支持图片输入的模型识别人格；整理后先进预览，确认才保存，失败会生成可编辑草稿。
 - **v1.3.2 角色场景**：每个角色可存 0~6 条场景（可为空）；新建会话先选场景或「由上下文自由判断」；聊天页顶部场景条/会话菜单随时切换；提示词按「当前场景」或「可选场景」注入。
 - **v1.3.3 图片识别修复**：按用途区分清晰度（识别人格 1600px / 聊天发图 1280px / 图片库 1024px / 背景 1600px / 头像 512px）；识别过程显示计时，失败/空结果显示红色错误卡片并可重试，不再静默。
 - **v1.3.4 长截图识别 + 运行日志**：长截图按宽度保持清晰、纵向切成最多 8 段条带（6% 重叠）分别送视觉模型，并标注「第 i/N 段」；设置 →「诊断 → 运行日志」记录最近 300 条运行与错误日志（本地持久化 150 条，不含 API Key 与聊天正文），可复制/清空。
 
-### v1.3.0 — 聊天外观 / 性别 / 角色级上帝模式 / 独立图片库 / 存档
+### β测试 v1.3.0 — 聊天外观 / 性别 / 角色级上帝模式 / 独立图片库 / 存档
 
 - **聊天界面样式**：设置 →「聊天界面 → 聊天界面样式」可选「微信 / iMessage / QQ」，切换立即生效并持久化（`settings.chat_style`，`body[data-chat-style]`）。
 - **自定义聊天背景 / 我的头像**：从相册选图（dataURI，存 IndexedDB settings）；聊天页整页背景 + 蒙层保证文字可读，「我」的消息旁显示自定义头像；深色 / AMOLED 下蒙层自动加深。
@@ -134,24 +136,24 @@ adb install -r AI-Chat-10.03.1114.apk
 - **存档 / 读档 / 以存档开新对话**：给会话拍快照（消息、角色、API/模型、预设、人设、开场白索引），可命名备注；单会话最多 60 个、总量 300 个；支持读档回滚、以存档开新对话、重命名、删除；数据存 IndexedDB 新表 `saves`（数据库升级到 v3）。
 - **交互修复**：世界观选择页选中卡片只原地更新（长列表可滚动、点击不卡）、「+ 添加图片」不再被 toast 挡住、弹窗/操作菜单恢复可见、连续操作时 toast 只保留最新一条。
 
-### v1.2.2 — 主动消息更自然
+### β测试 v1.2.2 — 主动消息更自然
 
 - 主动消息随机间隔改为**可调上下限**：0 / 0.5 / 1 / 2 / 3 / 4 / 6 / 8 / 12 / 18 / 24 小时，上下限自由组合（例如 30 分钟 ~ 6 小时）。
 - 到点先问模型**要不要发**：模型返回 `{"send": false}` 就跳过本次，不打扰用户。
 - 引导页「怎么走」选项加**光标高亮**，选完定位到输入框。
 
-### v1.2.1 — 随机间隔 + 空开场白
+### β测试 v1.2.1 — 随机间隔 + 空开场白
 
 - 主动消息间隔由固定档位改为 **15~120 分钟随机**。
 - 新增**空开场白**：新会话可以留空，等用户先开口。
 
-### v1.2.0 — 角色主动消息 + 问候语
+### β测试 v1.2.0 — 角色主动消息 + 问候语
 
 - **主动消息**：设置可开关，支持 15 / 30 / 60 / 120 分钟档位；到点角色主动发消息，App 在后台时用系统通知提醒；每天最多 3 条。
 - **问候语首选/备选**：角色可配首选问候语与最多 10 条备选；会话无用户消息时可「换个开场白」。
 - 详见 [`docs/FEATURE-proactive-greetings.md`](docs/FEATURE-proactive-greetings.md)。
 
-### v1.1.1 — 流畅度修复
+### β测试 v1.1.1 — 流畅度修复
 
 - 移除悬浮引导球常驻的 `backdrop-filter`（Android WebView 上会强制整页重绘）。
 - 原生桥把 SSE 流式增量按约 55ms 合并后再回传，避免大量 `evaluateJavascript` 挤占 UI 线程。
@@ -159,7 +161,7 @@ adb install -r AI-Chat-10.03.1114.apk
 - 修复 `Router.onChange` 无法退订导致的监听累积泄漏。
 - 按钮/Tab/列表行统一 `touch-action: manipulation`。
 
-### v1.1.0 — 多模态与角色图片库
+### β测试 v1.1.0 — 多模态与角色图片库
 
 - **角色图片库**：每个角色独立图片库（最多 60 张），可添加/预览/重命名/删除；引导助手发图后可一键「加到角色图片库」。
 - **聊天收发图片与文件**：输入框「＋」发相册图片（多模态）或文本文件；角色会根据图片库用 `[[img:ID]]` 主动发图。
@@ -169,7 +171,7 @@ adb install -r AI-Chat-10.03.1114.apk
 - **修复回复出现「一串 null」**：`org.json` 的 `optString` 遇 JSON `null` 返回字面量 `"null"`；原生层改 `jstr()` 严格取值，前端三层防御。
 - **「AI 补全」生成页重做**：实时流式展示、真实耗时、可停止保留内容、失败可继续/换 API、按钮精简。
 
-### v1.0.0 — 首个版本
+### β测试 v1.0.0 — 首个版本
 
 4 Tab（聊天/角色/API/设置）、微信式会话列表、流式输出、角色/世界观体系、强制首次引导、悬浮引导气泡、API Key 经 AndroidKeyStore AES-256-GCM 加密。
 
